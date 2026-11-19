@@ -94,6 +94,7 @@ class SpeechDictation internal constructor(
     // begin. (The platform recognizer does give up on prolonged silence; that
     // ends the turn empty, and the call listens again.)
     private var turnGapMillis: Long? = null
+    private var turnLanguage: String? = null
     private var onTurnEnded: ((String) -> Unit)? = null
     private var lastTranscriptChange: Long = 0L
 
@@ -120,6 +121,7 @@ class SpeechDictation internal constructor(
             } else {
                 // Composer dictation, not a call: no endpointer, no callback.
                 turnGapMillis = null
+                turnLanguage = null
                 onTurnEnded = null
                 startLocked(capturing)
             }
@@ -136,10 +138,11 @@ class SpeechDictation internal constructor(
      * from the recognizer ends the turn too. Stopping any other way — hang up,
      * an interruption — ends the turn without a callback.
      */
-    fun listenForTurn(endpointGapMillis: Long, onTurn: (String) -> Unit) {
+    fun listenForTurn(endpointGapMillis: Long, preferredLanguage: String? = null, onTurn: (String) -> Unit) {
         synchronized(lock) {
             if (_isListening.value || _isStarting.value) return
             turnGapMillis = endpointGapMillis
+            turnLanguage = preferredLanguage
             onTurnEnded = onTurn
             startLocked("")
             // A start that failed outright has already cleared the callback.
@@ -263,7 +266,7 @@ class SpeechDictation internal constructor(
             return
         }
         val locales = Dictation.localeCandidates(
-            preferredLanguages = preferredLanguages(),
+            preferredLanguages = listOfNotNull(turnLanguage) + preferredLanguages(),
             current = currentLocale(),
         )
         attemptLocked(openers, locales, openerIndex = 0, localeIndex = 0, gen = gen)

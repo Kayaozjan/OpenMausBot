@@ -97,4 +97,11 @@ class CallRulesTest {
         assertTrue(VoiceSettingsRules.canRemove(ready, saving = false))
         assertFalse(VoiceSettingsRules.canRemove(null, saving = false))
     }
+    @Test
+    fun `voice status never says listening or speaking before audio is active`() {
+        assertEquals("Preparing audio", CallRules.voicePhaseText(CallPhase.LISTENING, "Scout", false, false, false))
+        assertEquals("Preparing reply", CallRules.voicePhaseText(CallPhase.SPEAKING, "Scout", false, false, false))
+        assertEquals("Listening…", CallRules.voicePhaseText(CallPhase.LISTENING, "Scout", false, true, false))
+        assertTrue(CallRules.voicePhaseText(CallPhase.LISTENING, "Techochef", true, true, false).any { it in '\u0600'..'\u06ff' })
+    }
 }

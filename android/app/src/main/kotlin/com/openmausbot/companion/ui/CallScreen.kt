@@ -76,6 +76,8 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
     val transcript by microphone.transcript.collectAsState()
     val microphoneError by microphone.error.collectAsState()
     val speaking by speaker.isSpeaking.collectAsState()
+    val listening by microphone.isListening.collectAsState()
+    val persian = current.name.contains("techochef", ignoreCase = true)
 
     var phase by remember { mutableStateOf(CallPhase.LISTENING) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -89,7 +91,7 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
     fun listen() {
         phase = CallPhase.LISTENING
         note = null
-        microphone.listenForTurn(CallRules.ENDPOINT_GAP_MILLIS) { heard ->
+        microphone.listenForTurn(CallRules.ENDPOINT_GAP_MILLIS, preferredLanguage = if (persian) "fa-IR" else null) { heard ->
             val said = heard.trim()
             if (said.isEmpty()) {
                 listen()
@@ -226,19 +228,30 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(24.dp),
             ) {
                 Spacer(Modifier.weight(1f))
-                BotAvatar(
-                    bot = current,
-                    size = 160.dp,
-                    state = if (phase == CallPhase.SPEAKING) MausState.HAPPY else MausState.forChat(Chat.BotChat(current), messages.lastOrNull()),
-                    contentDescription = "${current.name} avatar",
-                    modifier = Modifier.graphicsLayer {
-                        val scale = if (phase == CallPhase.SPEAKING) breathe else 1f
-                        scaleX = scale
-                        scaleY = scale
-                    },
-                )
+                Box(
+                    modifier = Modifier.size(160.dp)
+                        .graphicsLayer {
+                            val scale = if (speaking || listening) breathe else 1f
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .background(tint.copy(alpha = 0.22f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                        listOf(24, 44, 70, 44, 24).forEachIndexed { index, height ->
+                            Box(
+                                modifier = Modifier.size(width = 8.dp, height = height.dp)
+                                    .graphicsLayer {
+                                        scaleY = if (speaking || listening) (if (index % 2 == 0) breathe else 2.06f - breathe).coerceAtLeast(0.4f) else 0.25f
+                                    }
+                                    .background(MaterialTheme.colorScheme.onSurface, CircleShape),
+                            )
+                        }
+                    }
+                }
                 Text(text = current.name, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                Text(text = CallRules.phaseText(phase, current.name), fontSize = 17.sp, color = secondaryTint)
+                Text(text = CallRules.voicePhaseText(phase, current.name, persian, listening, speaking), fontSize = 17.sp, color = secondaryTint)
                 if (transcript.isNotEmpty() && phase == CallPhase.LISTENING) {
                     Text(
                         text = transcript,
@@ -290,7 +303,7 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                painter = painterResource(R.drawable.ic_call_end),
+                                painter = painterResource(R.drawable.ic_voice_close),
                                 contentDescription = null,
                                 tint = Color.White,
                                 modifier = Modifier.size(28.dp),

@@ -1160,7 +1160,7 @@ private fun ChatHeader(
             // The computer is a bot idea; a room has none (§12). So is a call.
             if (chat is Chat.BotChat) {
                 ChromeButton(
-                    painter = painterResource(R.drawable.ic_phone),
+                    painter = painterResource(R.drawable.ic_voice_wave),
                     contentDescription = "Call ${chat.name}",
                     onClick = onCall,
                 )

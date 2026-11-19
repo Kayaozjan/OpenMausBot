@@ -44,6 +44,18 @@ object CallRules {
         CallPhase.SPEAKING -> "Speaking"
     }
 
+    fun voicePhaseText(phase: CallPhase, name: String, persian: Boolean, listening: Boolean, speaking: Boolean): String {
+        if (phase == CallPhase.LISTENING && !listening) return if (persian) "\u0622\u0645\u0627\u062f\u0647\u200c\u0633\u0627\u0632\u06cc \u0635\u062f\u0627" else "Preparing audio"
+        if (phase == CallPhase.SPEAKING && !speaking) return if (persian) "\u0622\u0645\u0627\u062f\u0647\u200c\u0633\u0627\u0632\u06cc \u067e\u0627\u0633\u062e" else "Preparing reply"
+        if (!persian) return phaseText(phase, name)
+        return when (phase) {
+            CallPhase.LISTENING -> "\u062f\u0631 \u062d\u0627\u0644 \u0634\u0646\u06cc\u062f\u0646"
+            CallPhase.SENDING -> "\u062f\u0631 \u062d\u0627\u0644 \u0627\u0631\u0633\u0627\u0644"
+            CallPhase.WORKING -> "\u062f\u0631 \u062d\u0627\u0644 \u0627\u0646\u062c\u0627\u0645 \u06a9\u0627\u0631"
+            CallPhase.SPEAKING -> "\u062f\u0631 \u062d\u0627\u0644 \u0635\u062d\u0628\u062a"
+        }
+    }
+
     fun noVoiceNote(name: String): String = "Set up a voice in Settings → Voice to hear $name."
 
     /**
