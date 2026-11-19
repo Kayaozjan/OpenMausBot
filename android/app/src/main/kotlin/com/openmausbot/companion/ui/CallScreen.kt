@@ -77,7 +77,7 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
     val microphoneError by microphone.error.collectAsState()
     val speaking by speaker.isSpeaking.collectAsState()
     val listening by microphone.isListening.collectAsState()
-    val persian = current.name.contains("techochef", ignoreCase = true)
+    val persian = (current.name + " " + current.title).contains("techochef", ignoreCase = true)
 
     var phase by remember { mutableStateOf(CallPhase.LISTENING) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -210,7 +210,7 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
         val pulse = rememberInfiniteTransition(label = "speaking")
         val breathe by pulse.animateFloat(
             initialValue = 1f,
-            targetValue = 1.06f,
+            targetValue = 1.09f,
             animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
             label = "breathe",
         )
@@ -243,7 +243,7 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
                             Box(
                                 modifier = Modifier.size(width = 8.dp, height = height.dp)
                                     .graphicsLayer {
-                                        scaleY = if (speaking || listening) (if (index % 2 == 0) breathe else 2.06f - breathe).coerceAtLeast(0.4f) else 0.25f
+                                        scaleY = if (speaking || listening) (if (index % 2 == 0) 0.45f + (breathe - 1f) * 6f else 1f - (breathe - 1f) * 6f).coerceIn(0.4f, 1f) else 0.25f
                                     }
                                     .background(MaterialTheme.colorScheme.onSurface, CircleShape),
                             )
