@@ -679,7 +679,13 @@ object CompanionConnectionMetadataSerializer : KSerializer<CompanionConnectionMe
             .map { it.value }
             .distinctBy { it.url }
             .take(8)
-        if (endpoints.isEmpty()) {
+        val e2e = value["e2e"] as? JsonObject
+        // Official relay-only servers advertise an explicitly empty direct-route list.
+        // Still reject missing/malformed legacy route lists.
+        val relayOnly = value["endpoints"] == JsonArray(emptyList()) &&
+            e2e != null && (RelayPairingPolicy.parse(e2e) as? RelayPairingPolicy.Parsed.Valid)
+                ?.descriptor?.h != null
+        if (endpoints.isEmpty() && !relayOnly) {
             throw SerializationException(
                 "Companion endpoint metadata must contain at least one valid route.",
             )

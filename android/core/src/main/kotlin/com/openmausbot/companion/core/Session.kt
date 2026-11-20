@@ -133,6 +133,10 @@ class Session(
 
     private var registry = ConnectionRegistry()
     private var client: CompanionClient? = null
+        set(value) {
+            if (field !== value) field?.closeRelayTransport()
+            field = value
+        }
     private var token: String? = null
     private var rotation = CandidateRotation(emptyList())
     private var streamJob: Job? = null
@@ -873,8 +877,16 @@ class Session(
                     return
                 }
                 val apiError = error as? APIError
-                if (apiError?.isUnauthorized == true) {
+                val relayFailure = generateSequence(error) { it.cause }
+                    .firstOrNull { it is RelayAuthFailure || it is RelayRevoked }
+                if (apiError?.isUnauthorized == true || relayFailure is RelayRevoked) {
+                    activeClient.closeRelayTransport()
                     _status.value = Status.Unauthorized
+                    return
+                }
+                if (relayFailure is RelayAuthFailure) {
+                    activeClient.closeRelayTransport()
+                    _status.value = Status.Offline(relayFailure.message ?: "Verify the computer again.")
                     return
                 }
                 _status.value = Status.Offline(failureMessage(error))
@@ -951,6 +963,9 @@ class Session(
      */
     private fun advanceRouteLocked(error: Throwable): RouteMove? {
         val connection = _connection.value ?: return null
+        // The relay socket owns its encrypted route and retry state. Replacing
+        // it during legacy endpoint rotation would discard its terminal failure.
+        if (connection.relayDescriptor != null) return null
         val failed = rotation.currentEndpoint
             ?: connection.activeEndpoint
             ?: CompanionEndpoint.direct(connection.host, connection.port, priority = 10_000)

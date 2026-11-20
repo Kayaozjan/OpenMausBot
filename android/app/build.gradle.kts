@@ -129,7 +129,7 @@ android {
         create("preview") {
             initWith(getByName("debug"))
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-threads-preview"
+            versionNameSuffix = "-relay-preview.1"
             matchingFallbacks += "debug"
             // Reuse Gradle's local debug key; this package installs alongside
             // the separately signed release and keeps its own pairing/data.

@@ -137,9 +137,23 @@ class CompanionClient(
         ConnectionEndpoint(HttpUrl.Builder().scheme("http").host(factory.host).build(), factory.dns)
     } ?: connection.httpEndpoint(baseClient.dns)
 
-    private val actionClient = baseClient.newBuilder()
-        .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
-        .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
+    // The inner HTTP client is entirely in-process. Never inherit a system
+    // proxy, redirects, authenticators, cookies, or network interceptors from
+    // the outer WebSocket client. Only the outer connection uses the network.
+    private val requestBase = relay?.let { factory ->
+        OkHttpClient.Builder()
+            .proxy(java.net.Proxy.NO_PROXY)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .dns(factory.dns)
+            .socketFactory(factory)
+            .build()
+    } ?: baseClient
+
+    private val actionClient = requestBase.newBuilder()
+        .followRedirects(relay == null && baseClient.followRedirects && !connection.pairedWithServer)
+        .followSslRedirects(relay == null && baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
         .apply { relay?.let { socketFactory(it) } }
         .callTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -153,9 +167,9 @@ class CompanionClient(
      * steady transfer; iOS uses an idle `timeoutInterval` that resets on bytes.
      * Connect/read/write idle limits, no overall call deadline.
      */
-    private val uploadClient = baseClient.newBuilder()
-        .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
-        .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
+    private val uploadClient = requestBase.newBuilder()
+        .followRedirects(relay == null && baseClient.followRedirects && !connection.pairedWithServer)
+        .followSslRedirects(relay == null && baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
         .apply { relay?.let { socketFactory(it) } }
         .callTimeout(0, TimeUnit.MILLISECONDS)
@@ -164,9 +178,9 @@ class CompanionClient(
         .writeTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
-    private val streamingClient = baseClient.newBuilder()
-        .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
-        .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
+    private val streamingClient = requestBase.newBuilder()
+        .followRedirects(relay == null && baseClient.followRedirects && !connection.pairedWithServer)
+        .followSslRedirects(relay == null && baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
         .apply { relay?.let { socketFactory(it) } }
         .callTimeout(0, TimeUnit.MILLISECONDS)
@@ -175,9 +189,9 @@ class CompanionClient(
         .writeTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
-    private val avatarGenerationClient = baseClient.newBuilder()
-        .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
-        .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
+    private val avatarGenerationClient = requestBase.newBuilder()
+        .followRedirects(relay == null && baseClient.followRedirects && !connection.pairedWithServer)
+        .followSslRedirects(relay == null && baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
         .apply { relay?.let { socketFactory(it) } }
         .callTimeout(AVATAR_GENERATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -190,9 +204,9 @@ class CompanionClient(
      * Claude Code's own updater can take minutes on the computer, so this
      * route gets its own deadline instead of the twenty-second action one.
      */
-    private val claudeUpdateClient = baseClient.newBuilder()
-        .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
-        .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
+    private val claudeUpdateClient = requestBase.newBuilder()
+        .followRedirects(relay == null && baseClient.followRedirects && !connection.pairedWithServer)
+        .followSslRedirects(relay == null && baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
         .apply { relay?.let { socketFactory(it) } }
         .callTimeout(CLAUDE_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -211,14 +225,24 @@ class CompanionClient(
         )
     }
 
+    /** Release only resources owned by this encrypted client, never shared legacy clients. */
+    internal fun closeRelayTransport() {
+        relay?.let {
+            it.close()
+            requestBase.dispatcher.cancelAll()
+            requestBase.connectionPool.evictAll()
+        }
+    }
+
     suspend fun health(): JsonObject = send(makeRequest("GET", "/api/health"))
 
     /** Wire support for P1-03; applying the snapshot to a live session is deliberately later. */
     suspend fun connectionMetadata(): CompanionConnectionMetadata {
         val metadata: CompanionConnectionMetadata = send(makeRequest("GET", "/api/companion/endpoints"))
         connection.relayDescriptor?.let { pinned ->
-            val update = metadata.e2e ?: throw RelayAuthFailure()
-            if (RelayPairingPolicy.reviewAuthenticatedUpdate(pinned, update) !is RelayReview.Confirm) {
+            val update = metadata.e2e
+            if (update == null || RelayPairingPolicy.reviewAuthenticatedUpdate(pinned, update) !is RelayReview.Confirm) {
+                closeRelayTransport()
                 throw RelayAuthFailure()
             }
         }
@@ -1185,11 +1209,15 @@ class CompanionClient(
                 .readTimeout(PAIR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .writeTimeout(PAIR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .build()
-            return companion.send(companion.makeRequest(
-                "POST",
-                "/api/pair",
-                body = jsonBody(*body.toTypedArray()),
-            ), pairClient)
+            return try {
+                companion.send(companion.makeRequest(
+                    "POST",
+                    "/api/pair",
+                    body = jsonBody(*body.toTypedArray()),
+                ), pairClient)
+            } finally {
+                companion.closeRelayTransport()
+            }
         }
 
         /**

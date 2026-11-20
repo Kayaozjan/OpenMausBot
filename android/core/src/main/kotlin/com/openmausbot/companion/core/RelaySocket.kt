@@ -17,6 +17,7 @@ private const val CREDIT = 1024*1024
 
 internal class RelayAuthFailure: IOException("Could not verify the pinned computer. Pair again.")
 internal class RelayUnavailable: IOException("Could not reach MausBot Relay.")
+internal class RelayRevoked: IOException("This device was removed by the computer. Pair again.")
 internal class RelayChannel(
     private val descriptor:RelayDescriptor,
     private val credential:String,
@@ -35,12 +36,16 @@ internal class RelayChannel(
     private val streams=HashMap<Int,Stream>()
     private val timer=Executors.newSingleThreadScheduledExecutor { r -> Thread(r,"omb-relay-ping").apply{isDaemon=true} }
     val alive:Boolean get()=synchronized(lock){keys!=null&&failure==null}
-    val authFailed:Boolean get()=synchronized(lock){failure is RelayAuthFailure}
+    val terminalFailure:IOException? get()=synchronized(lock){
+        failure?.takeIf{it is RelayAuthFailure || it is RelayRevoked}
+    }
     private fun now()=System.nanoTime()/1_000_000
     private fun fail(error:IOException, code:Int=4000){
         if(failure!=null)return
         failure=error;keys=null;hello=null
         socket?.close(code,"");socket?.cancel()
+        streams.values.forEach{it.reset=true;it.queue.clear()}
+        streams.clear()
         timer.shutdownNow();lock.notifyAll()
     }
     private fun send(frame:ByteArray){
@@ -62,12 +67,12 @@ internal class RelayChannel(
             else if(ping==len)ping=null
             return
         }
-        if(type==3){require(flags==0&&id==0&&b.remaining()==0&&len in 0..3);fail(RelayUnavailable(),1000);return}
+        if(type==3){require(flags==0&&id==0&&b.remaining()==0&&len in 0..3);fail(if(len==3)RelayRevoked() else RelayUnavailable(),1000);return}
         require(id>0&&id%2==1&&id<=highest&&len>=0&&flags and 1==0)
         if(type==0)require(len<=65507&&b.remaining()==len) else require(b.remaining()==0)
         if(flags and 8!=0)require(type==1&&flags==8&&len==0)
         val s=streams[id]?:return // late frames for locally reset stream
-        if(flags==8){s.reset=true;streams.remove(id);lock.notifyAll();return}
+        if(flags==8){s.reset=true;s.queue.clear();streams.remove(id);lock.notifyAll();return}
         if(flags and 2!=0){
             require(!s.acked&&type==1&&len==DELTA&&flags==2)
             s.acked=true
@@ -91,6 +96,7 @@ internal class RelayChannel(
         check(ws.send(hello!!.message1.toByteString()))
     }
     fun dial(timeout:Int, host:String?=null){
+        synchronized(lock){checkFailure()}
         descriptor.validated()
         require(descriptor.routes!="local"&&descriptor.h!=null&&descriptor.r!=null)
         val node=host?:descriptor.r.first()
@@ -177,6 +183,8 @@ internal class RelayChannel(
         var timeout=0
         fun read(b:ByteArray,off:Int,len:Int):Int=synchronized(lock){
             if(len==0)return@synchronized 0
+            checkFailure()
+            if(reset)throw SocketException("Relay stream reset")
             val end=if(timeout==0)Long.MAX_VALUE else now()+timeout
             while(queue.isEmpty()){
                 checkFailure();if(reset)throw SocketException("Relay stream reset");if(remoteFin)return@synchronized -1
@@ -226,24 +234,36 @@ internal class RelayChannel(
 /** Encrypted in-process sockets; no local listening port and no physical-address fallback. */
 internal class RelaySocketFactory(private val d:RelayDescriptor,private val credential:String,private val outer:OkHttpClient,
     private val testUrl:String?=null,private val testDirect:Boolean=false):SocketFactory(),Closeable{
-    private var session:RelayChannel?=null
-    private var hardFailure=false
-    private var closed=false
+    @Volatile private var session:RelayChannel?=null
+    private var hardFailure:IOException?=null
+    @Volatile private var closed=false
     val host="h-"+RelayCrypto.unb64(requireNotNull(d.h)).joinToString(""){"%02x".format(it.toInt() and 255)}+".e2e.invalid"
     val dns=object:Dns { override fun lookup(hostname:String):List<InetAddress> = if(hostname==host)listOf(InetAddress.getByAddress(host,byteArrayOf(127,0,0,1))) else throw UnknownHostException("Relay destination rejected") }
     @Synchronized private fun stream(timeout:Int):RelayChannel.Stream{
-        if(closed||hardFailure||session?.authFailed==true){hardFailure=true;throw RelayAuthFailure()}
+        if(closed)throw RelayUnavailable()
+        session?.terminalFailure?.let{hardFailure=it}
+        hardFailure?.let{throw it}
         if(session?.alive!=true){
             session?.close();session=null
             for(node in requireNotNull(d.r)){
                 val s=RelayChannel(d,credential,outer,testUrl,testDirect)
-                try{s.dial(timeout,node);session=s;break}
-                catch(e:RelayAuthFailure){hardFailure=true;s.close();throw e}
-                catch(e:Exception){s.close()}
+                session=s
+                if(closed){s.close();throw RelayUnavailable()}
+                try{s.dial(timeout,node);break}
+                catch(e:RelayAuthFailure){hardFailure=e;s.close();throw e}
+                catch(e:RelayRevoked){hardFailure=e;s.close();throw e}
+                catch(e:Exception){
+                    s.close();session=null
+                    if(closed)throw RelayUnavailable()
+                }
             }
         }
         val active=session?:throw RelayUnavailable()
-        return try{active.open(timeout)}catch(e:RelayAuthFailure){hardFailure=true;active.close();throw e}
+        if(closed){active.close();throw RelayUnavailable()}
+        return try{active.open(timeout)}catch(e:IOException){
+            active.terminalFailure?.let{hardFailure=it}
+            throw e
+        }
     }
     override fun createSocket():Socket=object:Socket(){
         private var stream:RelayChannel.Stream?=null
@@ -277,5 +297,5 @@ internal class RelaySocketFactory(private val d:RelayDescriptor,private val cred
     override fun createSocket(h:String,p:Int,l:InetAddress,lp:Int):Socket=throw SocketException("Relay local bind unsupported")
     override fun createSocket(h:InetAddress,p:Int):Socket=throw SocketException("Relay literal unsupported")
     override fun createSocket(h:InetAddress,p:Int,l:InetAddress,lp:Int):Socket=throw SocketException("Relay local bind unsupported")
-    @Synchronized override fun close(){closed=true;session?.close();session=null}
+    override fun close(){closed=true;session?.close()}
 }
