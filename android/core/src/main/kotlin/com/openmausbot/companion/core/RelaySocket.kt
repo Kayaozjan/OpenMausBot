@@ -96,10 +96,17 @@ internal class RelayChannel(
         val node=host?:descriptor.r.first()
         require(node in descriptor.r)
         val url=testUrl?:"wss://$node/v1/phone"
+        val protocol=if(testDirect)"omb-e2e.v1" else "omb-relay.v1"
+        // The wire peer must be the requested relay, not a redirected origin.
+        val websocketClient=outer.newBuilder()
+            .followRedirects(false).followSslRedirects(false).build()
         val listener=object:WebSocketListener(){
             override fun onOpen(ws:WebSocket,response:Response)=synchronized(lock){
                 if(failure!=null){ws.cancel();return@synchronized}
                 socket=ws
+                if(response.header("Sec-WebSocket-Protocol")!=protocol){
+                    fail(RelayAuthFailure());return@synchronized
+                }
                 try{
                     if(testDirect)startHandshake(ws)
                     else check(ws.send(buildJsonObject {put("t","phone");put("v",1);put("hid",descriptor.h);put("adm",RelayCrypto.b64(RelayCrypto.admission(credential,RelayCrypto.unb64(descriptor.h))))}.toString()))
@@ -137,7 +144,7 @@ internal class RelayChannel(
             override fun onClosed(ws:WebSocket,code:Int,reason:String)=synchronized(lock){fail(RelayUnavailable(),1000)}
             override fun onClosing(ws:WebSocket,code:Int,reason:String)=synchronized(lock){fail(RelayUnavailable(),1000)}
         }
-        val pendingSocket=outer.newWebSocket(Request.Builder().url(url).header("Sec-WebSocket-Protocol",if(testDirect)"omb-e2e.v1" else "omb-relay.v1").build(),listener)
+        val pendingSocket=websocketClient.newWebSocket(Request.Builder().url(url).header("Sec-WebSocket-Protocol",protocol).build(),listener)
         synchronized(lock){
             val end=now()+timeout.coerceIn(1000,20000)
             try {

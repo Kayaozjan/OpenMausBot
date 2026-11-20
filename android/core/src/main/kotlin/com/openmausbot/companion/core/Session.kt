@@ -314,6 +314,12 @@ class Session(
         }
         val outcome = pairFn(invited, credential, deviceName, requestId)
         val paired = outcome.response
+        invited.relayDescriptor?.let { pinned ->
+            val update = paired.e2e ?: throw RelayAuthFailure()
+            if (RelayPairingPolicy.reviewAuthenticatedUpdate(pinned, update) !is RelayReview.Confirm) {
+                throw RelayAuthFailure()
+            }
+        }
         var stored = outcome.connection.copy(
             allowedRouteKinds = invited.allowedRouteKinds,
             allowedLocalRouteURLs = invited.allowedLocalRouteURLs,

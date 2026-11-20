@@ -29,6 +29,8 @@ data class Connection(
     val allowedLocalRouteURLs: Set<String>? = null,
     val serverEnvironmentId: String? = null,
     val serverScopes: List<String>? = null,
+    /** QR-pinned E2E descriptor; a relay pairing never falls back to plain HTTP. */
+    val relayDescriptor: String? = null,
 ) {
     val pairedWithServer: Boolean get() = serverEnvironmentId != null
 
@@ -405,6 +407,10 @@ data class PairingInvite(val connection: Connection, val credential: String) {
                 connection = connection.copy(endpoints = endpoints).dialing(endpoints.first())
             }
 
+            values["e2e"]?.let { encoded ->
+                if (RelayPairingPolicy.review(encoded) !is RelayReview.Confirm) return null
+                connection = connection.copy(relayDescriptor = encoded)
+            }
             return PairingInvite(connection.establishingRoutePolicyFromInvite(), credential)
         }
 

@@ -126,13 +126,22 @@ class CompanionClient(
     val connection: Connection,
     private val token: String?,
     baseClient: OkHttpClient = OkHttpClient(),
+    relayCredential: String? = null,
 ) {
-    private val endpoint = connection.httpEndpoint(baseClient.dns)
+    private val relay = connection.relayDescriptor?.let { encoded ->
+        val descriptor = (RelayPairingPolicy.parse(encoded) as? RelayPairingPolicy.Parsed.Valid)
+            ?.descriptor ?: throw IllegalArgumentException("Invalid pinned relay identity")
+        RelaySocketFactory(descriptor, requireNotNull(token ?: relayCredential), baseClient)
+    }
+    private val endpoint = relay?.let { factory ->
+        ConnectionEndpoint(HttpUrl.Builder().scheme("http").host(factory.host).build(), factory.dns)
+    } ?: connection.httpEndpoint(baseClient.dns)
 
     private val actionClient = baseClient.newBuilder()
         .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
         .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
+        .apply { relay?.let { socketFactory(it) } }
         .callTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .connectTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -148,6 +157,7 @@ class CompanionClient(
         .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
         .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
+        .apply { relay?.let { socketFactory(it) } }
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .connectTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -158,6 +168,7 @@ class CompanionClient(
         .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
         .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
+        .apply { relay?.let { socketFactory(it) } }
         .callTimeout(0, TimeUnit.MILLISECONDS)
         .connectTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(STREAM_IDLE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -168,6 +179,7 @@ class CompanionClient(
         .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
         .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
+        .apply { relay?.let { socketFactory(it) } }
         .callTimeout(AVATAR_GENERATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .connectTimeout(AVATAR_GENERATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(AVATAR_GENERATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -182,6 +194,7 @@ class CompanionClient(
         .followRedirects(baseClient.followRedirects && !connection.pairedWithServer)
         .followSslRedirects(baseClient.followSslRedirects && !connection.pairedWithServer)
         .dns(endpoint?.dns ?: baseClient.dns)
+        .apply { relay?.let { socketFactory(it) } }
         .callTimeout(CLAUDE_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .connectTimeout(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(CLAUDE_UPDATE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -201,8 +214,16 @@ class CompanionClient(
     suspend fun health(): JsonObject = send(makeRequest("GET", "/api/health"))
 
     /** Wire support for P1-03; applying the snapshot to a live session is deliberately later. */
-    suspend fun connectionMetadata(): CompanionConnectionMetadata =
-        send(makeRequest("GET", "/api/companion/endpoints"))
+    suspend fun connectionMetadata(): CompanionConnectionMetadata {
+        val metadata: CompanionConnectionMetadata = send(makeRequest("GET", "/api/companion/endpoints"))
+        connection.relayDescriptor?.let { pinned ->
+            val update = metadata.e2e ?: throw RelayAuthFailure()
+            if (RelayPairingPolicy.reviewAuthenticatedUpdate(pinned, update) !is RelayReview.Confirm) {
+                throw RelayAuthFailure()
+            }
+        }
+        return metadata
+    }
 
     suspend fun fleet(messages: Int? = 50): Fleet = send(makeRequest(
         method = "GET",
@@ -1126,8 +1147,7 @@ class CompanionClient(
         ): ServerPairResponse {
             connection.requireServerTransport()
             val companion = CompanionClient(connection, token = null, baseClient = client)
-            val pairClient = client.newBuilder()
-                .dns(companion.endpoint?.dns ?: client.dns)
+            val pairClient = companion.actionClient.newBuilder()
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .callTimeout(PAIR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -1153,14 +1173,13 @@ class CompanionClient(
             } else {
                 "credential"
             }
-            val companion = CompanionClient(connection, token = null, baseClient = client)
+            val companion = CompanionClient(connection, token = null, baseClient = client, relayCredential = credential)
             val body = buildList {
                 add(field to credential)
                 add("deviceName" to deviceName)
                 pairRequestId?.let { add("pairRequestId" to it) }
             }
-            val pairClient = client.newBuilder()
-                .dns(companion.endpoint?.dns ?: client.dns)
+            val pairClient = companion.actionClient.newBuilder()
                 .callTimeout(PAIR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .connectTimeout(PAIR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .readTimeout(PAIR_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -1204,6 +1223,10 @@ class CompanionClient(
             pairRequestId: String = UUID.randomUUID().toString(),
             client: OkHttpClient = OkHttpClient(),
         ): PairingOutcome {
+            if (connection.relayDescriptor != null) {
+                val response = pair(connection, credential, deviceName, pairRequestId, client)
+                return PairingOutcome(response, connection)
+            }
             val endpoints = connection.automaticEndpoints
             val attemptedRoutes = endpoints.map(CompanionEndpoint::url)
             val remaining = endpoints.map(connection::dialing).toMutableList()
@@ -1259,8 +1282,7 @@ class CompanionClient(
 
         private suspend fun healthy(connection: Connection, client: OkHttpClient): Boolean {
             val companion = CompanionClient(connection, token = null, baseClient = client)
-            val probeClient = client.newBuilder()
-                .dns(companion.endpoint?.dns ?: client.dns)
+            val probeClient = companion.actionClient.newBuilder()
                 .callTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .connectTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 .readTimeout(PROBE_TIMEOUT_SECONDS, TimeUnit.SECONDS)

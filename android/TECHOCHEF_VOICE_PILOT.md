@@ -9,3 +9,14 @@ Relay compatibility groundwork (2026-11-20): isolated Kotlin RelayCrypto/RelaySo
 Relay admission verification: added local-only MockWebServer relay fixture forwarding sealed messages to the official Node interop responder. Valid admission leads to encrypted HTTP health 200; invalid synthetic admission is refused before Noise handshake; neither sends binary before ready. All 8 targeted JVM tests now pass. No official remote relay pairing, UI integration, or Android device runtime verification in this change. No new APK. Previous app integration execution restriction remains. Original phone pairing and VPN settings untouched.
 
 Independent client identity UI checkpoint: RelayPairingPolicy validates all 35 upstream descriptor cases plus malformed null/UTF-8, route constraints, pin and host continuity; TechochefRelayReview displays Persian consent/error states with fingerprint and disabled duplicate confirmation. This is public metadata review only; no saved pairing data or live session access. 12 focused JVM tests pass overall and :app:compilePreviewKotlin passes. Component is not mounted in existing app flow; live integration is still blocked by prior execution restriction. No new APK distributed or production pairing created. Existing connection and network configuration remain untouched.
+
+## Integrated preview checkpoint — 2026-11-20
+Preserved the five existing Work integration changes (Connection, Client, Session, Models, PairingScreen). Added independent RelaySocket peer checks: no WebSocket redirects; require the requested subprotocol before exchanging admission frames. Two loopback negative tests pass.
+- Full core run before peer checks: 623/624 passed; pre-existing zoned IPv6 regression on Windows remains (ConnectionTest).
+- Focused *Relay*Test after peer checks: 17/17 passed (including Gemini relay outbox; 14 transport/pairing tests).
+- Preview compilation and assemblePreview succeeded. Signed debug preview, APK signature v2 verified.
+- APK: android/app/build/outputs/apk/preview/app-preview.apk
+- SHA256: A01EC3314AFA4ED667FC502025AD00224115FDDBFA37156CEF8899FA81428167
+- Size: 40560576 bytes. Application ID com.openmausbot.companion.preview; versionCode 10500; version 1.5.0-threads-preview.
+- No device available through ADB; no real phone connection established or verified. No APK published. Production Relay remains connected with the original phone pairing registered.
+- Release blockers: review fail-closed inner HTTP redirect/proxy configuration, session-owned transport closure, authenticated revocation, real-device pairing/route selection, reconnection, SSE and voice. Do not treat JVM loopback as Android E2E, alter production, or bypass tool restrictions.

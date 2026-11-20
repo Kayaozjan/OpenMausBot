@@ -45,6 +45,8 @@ import androidx.compose.ui.unit.sp
 import com.openmausbot.companion.core.Connection
 import com.openmausbot.companion.core.PairingInvite
 import com.openmausbot.companion.core.PairingRouteError
+import com.openmausbot.companion.core.RelayPairingPolicy
+import com.openmausbot.companion.core.RelayReview
 import com.openmausbot.companion.core.ServerPairingRetryError
 import com.openmausbot.companion.discovery.DiscoveredService
 import com.openmausbot.companion.discovery.DiscoveryState
@@ -283,7 +285,24 @@ fun PairingScreen(onCancel: () -> Unit) {
 
         val selected = pending
         if (selected != null) {
-            CodeSection(
+            val relayReview = selected.connection.relayDescriptor?.let(RelayPairingPolicy::review)
+            if (relayReview is RelayReview.Confirm && !selected.needsRescan(secrets)) {
+                TechochefRelayReview(
+                    review = relayReview,
+                    busy = pairing,
+                    onConfirm = {
+                        selected.credential(secrets)?.let { credential ->
+                            haptics.play(HapticCue.SELECT)
+                            submit(selected.connection, credential, selected.fromScan)
+                        }
+                    },
+                    onCancel = {
+                        pending = null
+                        secrets.clear(selected.handle)
+                        failure = null
+                    },
+                )
+            } else CodeSection(
                 confirmation = PairingConfirmation.of(selected, secrets),
                 code = code,
                 onCodeChange = { value ->

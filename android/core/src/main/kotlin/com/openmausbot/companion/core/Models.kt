@@ -585,6 +585,7 @@ data class PairResponse(
     val serverName: String,
     val hosts: List<String>? = null,
     val endpoints: List<CompanionEndpoint>? = null,
+    val e2e: JsonObject? = null,
 )
 
 /**
@@ -623,7 +624,7 @@ object PairResponseSerializer : KSerializer<PairResponse> {
             // becoming an empty array through a nullable cast.
             else -> emptyList()
         }
-        return PairResponse(token, device, serverName, hosts, endpoints)
+        return PairResponse(token, device, serverName, hosts, endpoints, value["e2e"] as? JsonObject)
     }
 
     override fun serialize(encoder: Encoder, value: PairResponse) {
@@ -635,6 +636,7 @@ object PairResponseSerializer : KSerializer<PairResponse> {
             put("serverName", value.serverName)
             value.hosts?.let { put("hosts", output.json.encodeToJsonElement(it)) }
             value.endpoints?.let { put("endpoints", output.json.encodeToJsonElement(it)) }
+            value.e2e?.let { put("e2e", it) }
         })
     }
 }
@@ -645,6 +647,7 @@ data class CompanionConnectionMetadata(
     val serverName: String,
     val hosts: List<String>? = null,
     val endpoints: List<CompanionEndpoint>,
+    val e2e: JsonObject? = null,
 )
 
 /**
@@ -681,7 +684,7 @@ object CompanionConnectionMetadataSerializer : KSerializer<CompanionConnectionMe
                 "Companion endpoint metadata must contain at least one valid route.",
             )
         }
-        return CompanionConnectionMetadata(serverName, hosts, endpoints)
+        return CompanionConnectionMetadata(serverName, hosts, endpoints, value["e2e"] as? JsonObject)
     }
 
     override fun serialize(encoder: Encoder, value: CompanionConnectionMetadata) {
@@ -691,6 +694,7 @@ object CompanionConnectionMetadataSerializer : KSerializer<CompanionConnectionMe
             put("serverName", value.serverName)
             value.hosts?.let { put("hosts", output.json.encodeToJsonElement(it)) }
             put("endpoints", output.json.encodeToJsonElement(value.endpoints))
+            value.e2e?.let { put("e2e", it) }
         })
     }
 }
