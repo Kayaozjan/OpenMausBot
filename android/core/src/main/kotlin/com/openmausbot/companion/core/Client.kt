@@ -236,6 +236,11 @@ class CompanionClient(
 
     suspend fun health(): JsonObject = send(makeRequest("GET", "/api/health"))
 
+    /** Optional metadata from the already paired encrypted server, never a new public origin. */
+    suspend fun techochefRelease(packageId: String, channel: String): TechochefRelease? =
+        send<TechochefReleaseEnvelope>(makeRequest("GET", "/api/companion/techochef-update",
+            query = listOf("packageId" to packageId, "channel" to channel))).release
+
     /** Wire support for P1-03; applying the snapshot to a live session is deliberately later. */
     suspend fun connectionMetadata(): CompanionConnectionMetadata {
         val metadata: CompanionConnectionMetadata = send(makeRequest("GET", "/api/companion/endpoints"))

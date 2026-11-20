@@ -8,6 +8,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.AlertDialog
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.core.content.pm.PackageInfoCompat
+import com.openmausbot.companion.core.TechochefRelease
+import kotlinx.coroutines.delay
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -349,6 +357,26 @@ private fun PairedScreen(
     onCommit: (NotificationTapCoordinator.Resolution, CompanionNavigator) -> Unit,
 ) {
     val navigator = rememberCompanionNavigator(bondGeneration)
+    val session = LocalCompanion.current.session
+    val status by session.status.collectAsState()
+    val bond by session.connection.collectAsState()
+    val owner = LocalLifecycleOwner.current
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val installed = remember(context) {
+        PackageInfoCompat.getLongVersionCode(context.packageManager.getPackageInfo(context.packageName, 0))
+    }
+    var availableUpdate by remember(bond?.id) { mutableStateOf<TechochefRelease?>(null) }
+    var dismissedUpdate by remember(bond?.id) { mutableStateOf(0L) }
+    LaunchedEffect(status, bond?.id, owner) {
+        if (status != Session.Status.Live) return@LaunchedEffect
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                availableUpdate = session.techochefRelease(context.packageName, installed)
+                delay(6L * 60 * 60 * 1000)
+            }
+        }
+    }
 
     // Session already resolved the exact task; the coordinator records the
     // stack and consumes in one commit — keyed on generation so a superseded
@@ -361,7 +389,26 @@ private fun PairedScreen(
     BackHandler(enabled = navigator.canGoBack) { navigator.pop() }
 
     when (val destination = navigator.current) {
-        Destination.Roster -> RosterScreen(navigator)
+        Destination.Roster -> {
+            RosterScreen(navigator)
+            val release = availableUpdate?.takeIf { it.versionCode > dismissedUpdate }
+            if (release != null) {
+                AlertDialog(
+                    onDismissRequest = { dismissedUpdate = release.versionCode },
+                    title = { Text("نسخه جدید تکوشف") },
+                    text = { Text("نسخه ${release.versionName} آماده است. برای حفظ امنیت، نصب را در منبع رسمی تأیید کن.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            dismissedUpdate = release.versionCode
+                            runCatching { uriHandler.openUri(release.url) }
+                        }) { Text("به‌روزرسانی") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { dismissedUpdate = release.versionCode }) { Text("بعداً") }
+                    },
+                )
+            }
+        }
         Destination.Settings -> SettingsScreen(
             onBack = navigator::pop,
             onOpenRoutines = { navigator.push(Destination.Routines) },

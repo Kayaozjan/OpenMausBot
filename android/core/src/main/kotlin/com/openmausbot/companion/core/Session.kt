@@ -2038,6 +2038,20 @@ class Session(
         }
     }
 
+    suspend fun techochefRelease(packageId: String, installed: Long): TechochefRelease? {
+        val bond = _connection.value ?: return null
+        if (bond.relayDescriptor == null || _status.value != Status.Live) return null
+        val current = client ?: return null
+        return try {
+            val offer = current.techochefRelease(packageId, TechochefUpdatePolicy.channel(packageId))
+            if (_connection.value?.id != bond.id || client !== current) null
+            else TechochefUpdatePolicy.accept(offer, packageId, installed)
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            null // Old servers have no update feed; keep the existing chat working.
+        }
+    }
+
     suspend fun configStatus(): ConfigStatus? = try {
         client?.config()
     } catch (error: Throwable) {

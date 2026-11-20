@@ -102,6 +102,15 @@ class SpeechDictation internal constructor(
     private val _isStarting = MutableStateFlow(false)
     private val _transcript = MutableStateFlow("")
     private val _error = MutableStateFlow<String?>(null)
+    private val _inputLevel = MutableStateFlow(0f)
+    private val _readyForSpeech = MutableStateFlow(false)
+    val readyForSpeech: StateFlow<Boolean> = _readyForSpeech.asStateFlow()
+    private var captureStartedAt: Long? = null
+    val inputLevel: StateFlow<Float> = _inputLevel.asStateFlow()
+    // Remains true through the final transcript until a new composer capture
+    // starts. A call must never overwrite the user's typed draft.
+    @Volatile var isCallCapture: Boolean = false
+        private set
 
     /** Composer text captured when listening started. Frozen for the session. */
     @Volatile
@@ -114,14 +123,15 @@ class SpeechDictation internal constructor(
     val transcript: StateFlow<String> = _transcript.asStateFlow()
     val error: StateFlow<String?> = _error.asStateFlow()
 
-    fun toggle(capturing: String) {
+    fun toggle(capturing: String, preferredLanguage: String? = null) {
         synchronized(lock) {
             if (_isListening.value || _isStarting.value) {
                 stopLocked()
             } else {
                 // Composer dictation, not a call: no endpointer, no callback.
                 turnGapMillis = null
-                turnLanguage = null
+                turnLanguage = preferredLanguage
+                isCallCapture = false
                 onTurnEnded = null
                 startLocked(capturing)
             }
@@ -141,6 +151,7 @@ class SpeechDictation internal constructor(
     fun listenForTurn(endpointGapMillis: Long, preferredLanguage: String? = null, onTurn: (String) -> Unit) {
         synchronized(lock) {
             if (_isListening.value || _isStarting.value) return
+            isCallCapture = true
             turnGapMillis = endpointGapMillis
             turnLanguage = preferredLanguage
             onTurnEnded = onTurn
@@ -155,6 +166,13 @@ class SpeechDictation internal constructor(
             synchronized(lock) {
                 if (gen != generation || stopping) return@synchronized
                 val gap = turnGapMillis ?: return@synchronized
+                val since = captureStartedAt
+                if (_isListening.value && !_readyForSpeech.value && since != null && clock() - since >= 12_000L) {
+                    _error.value = START_FAILED_MESSAGE
+                    stopLocked()
+                    return@synchronized
+                }
+                if (!_isStarting.value && !_isListening.value) return@synchronized
                 val heard = _transcript.value.isNotEmpty() && clock() - lastTranscriptChange >= gap
                 if (_isListening.value && heard) endTurnLocked() else scheduleEndpointCheckLocked(gen)
             }
@@ -167,7 +185,11 @@ class SpeechDictation internal constructor(
         val heard = _transcript.value
         onTurnEnded = null
         stopLocked()
-        postMain { callback(heard) }
+        val endedGeneration = generation
+        postMain {
+            val stillCurrent = synchronized(lock) { generation == endedGeneration }
+            if (stillCurrent) callback(heard)
+        }
     }
 
     /** True while starting or listening — the composer must not accept edits. */
@@ -226,6 +248,9 @@ class SpeechDictation internal constructor(
     private fun startLocked(capturing: String) {
         if (_isListening.value || _isStarting.value) return
         _error.value = null
+        _inputLevel.value = 0f
+        _readyForSpeech.value = false
+        captureStartedAt = null
         base = capturing.trim()
         _transcript.value = ""
         lastTranscriptChange = clock()
@@ -265,8 +290,13 @@ class SpeechDictation internal constructor(
             _error.value = NO_RECOGNIZER_MESSAGE
             return
         }
-        val locales = Dictation.localeCandidates(
-            preferredLanguages = listOfNotNull(turnLanguage) + preferredLanguages(),
+        // A deliberate Persian selection must not silently fall through to
+        // English before the online Persian recognizer is tried.
+        val locales = turnLanguage?.let { chosen ->
+            val exact = Dictation.localeFromTag(chosen)
+            listOf(exact, Locale.forLanguageTag(exact.language)).distinct()
+        } ?: Dictation.localeCandidates(
+            preferredLanguages = preferredLanguages(),
             current = currentLocale(),
         )
         attemptLocked(openers, locales, openerIndex = 0, localeIndex = 0, gen = gen)
@@ -317,6 +347,8 @@ class SpeechDictation internal constructor(
         attempt += 1
         val attemptId = attempt
         engine = next
+        _readyForSpeech.value = false
+        captureStartedAt = clock()
         val language = locales[localeIndex].toLanguageTag()
         try {
             // Never force EXTRA_PREFER_OFFLINE on the default fallback — that
@@ -357,6 +389,9 @@ class SpeechDictation internal constructor(
         _isStarting.value = false
         stopping = true
         _isListening.value = false
+        _inputLevel.value = 0f
+        _readyForSpeech.value = false
+        captureStartedAt = null
         teardownLocked(abandonFocus = true)
     }
 
@@ -393,9 +428,22 @@ class SpeechDictation internal constructor(
         private fun live(): Boolean =
             gen == generation && attemptId == attempt && !stopping
 
+        override fun onReady() {
+            synchronized(lock) { if (live()) _readyForSpeech.value = true }
+        }
+
+        override fun onLevel(rmsDb: Float) {
+            synchronized(lock) {
+                if (!live() || !rmsDb.isFinite()) return
+                _readyForSpeech.value = true
+                _inputLevel.value = ((rmsDb - 1f) / 9f).coerceIn(0f, 1f)
+            }
+        }
+
         override fun onPartial(text: String) {
             synchronized(lock) {
                 if (!live() || !_isListening.value) return
+                _readyForSpeech.value = true
                 val updated = Dictation.updateTranscript(_transcript.value, text)
                 // Only a change restarts the silence clock: a recognizer may
                 // re-emit the same partial while the person is quiet.
@@ -436,6 +484,12 @@ class SpeechDictation internal constructor(
                             gen = gen,
                         )
                     }
+                    SpeechEngine.ErrorKind.NO_SPEECH -> {
+                        if (onTurnEnded != null) endTurnLocked() else {
+                            _error.value = TRANSCRIBE_FAILED_MESSAGE
+                            stopLocked()
+                        }
+                    }
                     SpeechEngine.ErrorKind.FAILED -> {
                         if (openerIndex + 1 < openers.size) {
                             // On-device (or any earlier opener) failed at runtime —
@@ -447,10 +501,6 @@ class SpeechDictation internal constructor(
                                 localeIndex = 0,
                                 gen = gen,
                             )
-                        } else if (onTurnEnded != null) {
-                            // On a call, silence the recognizer gave up on is an
-                            // empty turn, not a failure: the call listens again.
-                            endTurnLocked()
                         } else {
                             _error.value = TRANSCRIBE_FAILED_MESSAGE
                             stopLocked()
@@ -499,12 +549,14 @@ interface SpeechEngine {
     fun destroy()
 
     interface Listener {
+        fun onReady() = Unit
+        fun onLevel(rmsDb: Float) = Unit
         fun onPartial(text: String)
         fun onFinal(text: String)
         fun onError(kind: ErrorKind)
     }
 
-    enum class ErrorKind { CANCELLED, PERMISSION, LANGUAGE, FAILED }
+    enum class ErrorKind { CANCELLED, PERMISSION, LANGUAGE, NO_SPEECH, FAILED }
 }
 
 interface DictationAudioFocus {
@@ -594,9 +646,9 @@ internal class PlatformSpeechEngine(
         }
 
     private inner class PlatformListener : RecognitionListener {
-        override fun onReadyForSpeech(params: Bundle?) = Unit
+        override fun onReadyForSpeech(params: Bundle?) { listener?.onReady() }
         override fun onBeginningOfSpeech() = Unit
-        override fun onRmsChanged(rmsdB: Float) = Unit
+        override fun onRmsChanged(rmsdB: Float) { listener?.onLevel(rmsdB) }
         override fun onBufferReceived(buffer: ByteArray?) = Unit
         override fun onEndOfSpeech() = Unit
         override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -613,6 +665,7 @@ internal class PlatformSpeechEngine(
 
         override fun onError(error: Int) {
             val kind = when (error) {
+                SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> SpeechEngine.ErrorKind.NO_SPEECH
                 SpeechRecognizer.ERROR_CLIENT -> SpeechEngine.ErrorKind.CANCELLED
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> SpeechEngine.ErrorKind.PERMISSION
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
