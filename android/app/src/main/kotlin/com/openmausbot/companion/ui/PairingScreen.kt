@@ -39,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -87,7 +88,10 @@ fun PairingScreen(onCancel: () -> Unit) {
 
     val secrets = PairingSecrets
 
-    var manualAddress by rememberSaveable { mutableStateOf("") }
+    // An accidentally pasted invitation must not enter Android saved state.
+    var manualAddress by remember { mutableStateOf("") }
+    var showRelayEntry by remember { mutableStateOf(false) }
+    var showIpEntry by remember { mutableStateOf(false) }
     // Saved instance state holds the computer and a handle, never a secret. A
     // rotation keeps the same process, so PairingSecrets still has the scanned
     // credential and the typed digits; a restore after the system killed the app
@@ -326,15 +330,64 @@ fun PairingScreen(onCancel: () -> Unit) {
             )
         } else {
             SetupSection(onScan = {
+                showRelayEntry = false
+                showIpEntry = false
                 haptics.play(HapticCue.SELECT)
                 failure = null
                 showingScanner = true
             })
+            OutlinedButton(
+                onClick = {
+                    showRelayEntry = !showRelayEntry
+                    showIpEntry = false
+                    showingOtherWays = false
+                    failure = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Paste Relay Link") }
+            if (showRelayEntry) {
+                RelayLinkSection(
+                    onContinue = { link ->
+                        val invite = PairingInvite.parse(link)
+                        if (invite?.connection?.relayDescriptor == null) {
+                            failure = "لینک Relay معتبر نیست. لینک کامل جفت‌سازی را از سرور بگیر."
+                        } else {
+                            failure = null
+                            showRelayEntry = false
+                            session.receivePairingURL(link)
+                        }
+                    },
+                    onCancel = { showRelayEntry = false; failure = null },
+                )
+            }
+            OutlinedButton(
+                onClick = {
+                    showIpEntry = !showIpEntry
+                    showRelayEntry = false
+                    showingOtherWays = false
+                    failure = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Connect with IP") }
+            if (showIpEntry) {
+                ManualSection(
+                    address = manualAddress,
+                    onAddressChange = { manualAddress = it },
+                    onContinue = {
+                        failure = null
+                        val connection = Connection.parse(manualAddress)
+                        if (connection == null) failure = AddressEdit.INVALID
+                        else openPending(connection, fromScan = false)
+                    },
+                )
+            }
             OtherWaysSection(
                 expanded = showingOtherWays,
                 onToggle = {
                     haptics.play(HapticCue.SELECT)
                     showingOtherWays = !showingOtherWays
+                    showRelayEntry = false
+                    showIpEntry = false
                 },
             ) {
                 DiscoverySection(
@@ -516,13 +569,51 @@ private fun DiscoverySection(
     }
 }
 
+/** Explicit user entry; no automatic clipboard access and no saved-state persistence. */
+@Composable
+private fun RelayLinkSection(
+    onContinue: (String) -> Unit,
+    onCancel: () -> Unit,
+) {
+    var link by remember { mutableStateOf("") }
+    SectionCard(title = "لینک اتصال Relay") {
+        Text("لینک کامل openmausbot://pair را از سرور بگیر و در کادر زیر وارد کن.", fontSize = 13.sp)
+        OutlinedTextField(
+            value = link,
+            onValueChange = { link = it.take(16384) },
+            label = { Text("Relay pairing link") },
+            placeholder = { Text("openmausbot://pair…") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+            ),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = {
+                val submitted = link.trim()
+                link = ""
+                onContinue(submitted)
+            },
+            enabled = link.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("بررسی لینک و ادامه") }
+        Text("لینک یک‌بارمصرف است. آن را برای دیگران ارسال نکن.", fontSize = 12.sp, color = secondaryTint)
+        TextButton(onClick = { link = ""; onCancel() }, modifier = Modifier.fillMaxWidth()) {
+            Text("انصراف")
+        }
+    }
+}
+
 @Composable
 private fun ManualSection(
     address: String,
     onAddressChange: (String) -> Unit,
     onContinue: () -> Unit,
 ) {
-    SectionCard(title = "Or enter the address") {
+    SectionCard(title = "IP / direct address") {
         OutlinedTextField(
             value = address,
             onValueChange = onAddressChange,
@@ -539,9 +630,9 @@ private fun ManualSection(
             Text("Continue")
         }
         Text(
-            text = "Whatever Phone settings on your computer shows — a secure https:// " +
-                "address, an address on this network, or a Tailscale name like " +
-                "macbook.tail1234.ts.net:8810.",
+            text = "آدرس و پورت نمایش‌داده‌شده در تنظیمات سرور را وارد کن. " +
+                "برای IP باید گوشی به شبکه سرور دسترسی داشته باشد. " +
+                "اگر سرور فقط Relay دارد، از گزینه Paste Relay Link استفاده کن.",
             fontSize = 13.sp,
             color = secondaryTint,
         )
