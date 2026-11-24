@@ -485,7 +485,12 @@ class SpeechDictation internal constructor(
                         )
                     }
                     SpeechEngine.ErrorKind.NO_SPEECH -> {
-                        if (onTurnEnded != null) endTurnLocked() else {
+                        if (turnLanguage?.startsWith("fa", ignoreCase = true) == true &&
+                            openers[openerIndex].isOnDevice && _transcript.value.isBlank() &&
+                            openerIndex + 1 < openers.size) {
+                            // Some installed recognizers report NO_MATCH for unsupported Persian.
+                            degradeLocked(openers, locales, openerIndex + 1, 0, gen)
+                        } else if (onTurnEnded != null) endTurnLocked() else {
                             _error.value = TRANSCRIBE_FAILED_MESSAGE
                             stopLocked()
                         }
@@ -666,7 +671,7 @@ internal class PlatformSpeechEngine(
         override fun onError(error: Int) {
             val kind = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> SpeechEngine.ErrorKind.NO_SPEECH
-                SpeechRecognizer.ERROR_CLIENT -> SpeechEngine.ErrorKind.CANCELLED
+                SpeechRecognizer.ERROR_CLIENT -> SpeechEngine.ErrorKind.FAILED
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> SpeechEngine.ErrorKind.PERMISSION
                 SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED,
                 SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE,

@@ -431,6 +431,21 @@ class SpeechDictationTest {
     }
 
     @Test
+    fun persianNoMatchOnDeviceTriesDefaultBeforeGivingUp() {
+        val fake = FakeEngineFactory(
+            FakeEngineFactory.OpenerSpec(isOnDevice = true),
+            FakeEngineFactory.OpenerSpec(isOnDevice = false),
+        )
+        val dictation = newDictation(fake, granted = true)
+        dictation.toggle(capturing = "", preferredLanguage = "fa-IR")
+        fake.engine!!.listener!!.onError(SpeechEngine.ErrorKind.NO_SPEECH)
+        assertFalse(fake.engine!!.isOnDevice)
+        assertEquals("fa-IR", fake.engine!!.lastRequest!!.languageTag)
+        assertTrue(dictation.isListening.value)
+        assertNull(dictation.error.value)
+    }
+
+    @Test
     fun explicitPersianDoesNotFallBackToEnglishAndLevelResets() {
         val fake = FakeEngineFactory(
             FakeEngineFactory.OpenerSpec(isOnDevice = true),
