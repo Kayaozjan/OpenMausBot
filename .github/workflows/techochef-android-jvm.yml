@@ -42,7 +42,13 @@ jobs:
         with:
           # Action v3 defaults to the removed legacy 'tools' package;
           # explicitly request modern SDK components instead.
-          packages: 'platform-tools platforms;android-37 build-tools;37.0.0'
+          packages: 'platform-tools build-tools;37.0.0'
+      - name: Install Android 37 preview platform by its published package ID
+        shell: bash
+        run: |
+          set -euo pipefail
+          # compileSdk=37 requires the Android 37.0 platform (not android-37).
+          sdkmanager --channel=3 --install 'platforms;android-37.0'
       - name: Gradle cache
         uses: gradle/actions/setup-gradle@v4
       - name: Resolve immutable synthetic Node fixture from reviewed upstream snapshot
