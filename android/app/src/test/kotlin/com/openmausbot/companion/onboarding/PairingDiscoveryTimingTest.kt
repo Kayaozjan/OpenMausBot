@@ -72,7 +72,7 @@ class PairingDiscoveryTimingTest {
         mount(scene)
 
         compose.onNodeWithText("Scan QR Code").assertIsDisplayed()
-        compose.onNodeWithText(otherWays).assertIsDisplayed()
+        compose.onNodeWithText(otherWays).performScrollTo().assertIsDisplayed()
 
         assertEquals(
             0,
@@ -91,10 +91,10 @@ class PairingDiscoveryTimingTest {
         val scene = scene()
         mount(scene)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText(discoveryHeader).assertIsDisplayed()
+        compose.onNodeWithText(discoveryHeader).performScrollTo().assertIsDisplayed()
         assertEquals(1, scene.discovery.starts.value)
         assertEquals(1, scene.discovery.active.value)
         assertEquals(
@@ -116,11 +116,11 @@ class PairingDiscoveryTimingTest {
         val scene = scene()
         mount(scene)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(1, scene.discovery.active.value)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText(discoveryHeader).assertDoesNotExist()
@@ -142,7 +142,7 @@ class PairingDiscoveryTimingTest {
         )
         mount(scene)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
 
         assertEquals(1, scene.discovery.starts.value)

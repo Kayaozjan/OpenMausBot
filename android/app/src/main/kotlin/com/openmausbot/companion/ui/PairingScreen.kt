@@ -630,7 +630,7 @@ private fun ManualSection(
             Text("Continue")
         }
         Text(
-            text = "آدرس و پورت نمایش‌داده‌شده در تنظیمات سرور را وارد کن. " +
+            text = "آدرس و پورت نمایش‌داده‌شده در OpenMausBot → Settings → Phone را وارد کن. " +
                 "برای IP باید گوشی به شبکه سرور دسترسی داشته باشد. " +
                 "اگر سرور فقط Relay دارد، از گزینه Paste Relay Link استفاده کن.",
             fontSize = 13.sp,
