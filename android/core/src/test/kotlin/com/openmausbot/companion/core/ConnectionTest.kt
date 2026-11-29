@@ -146,14 +146,17 @@ class ConnectionTest {
 
     @Test
     fun zonedIpv6UsesScopedAddressOnTheRealOkHttpConnectPath() = runBlocking {
-        // Everything below needs a real interface name and index to build the
-        // scoped address with. Where the JVM exposes no IPv6 interface, failing
-        // here would measure the machine, not Connection — so skip instead.
+        // A link-local literal must be scoped to an interface that actually owns
+        // an IPv6 link-local address. On Windows the loopback adapter often comes
+        // first with only ::1; choosing it makes Inet6Address.getByAddress throw
+        // "no scope_id found" before OkHttp even reaches the socket factory.
         val ipv6Interface = Collections.list(NetworkInterface.getNetworkInterfaces())
             .firstOrNull { candidate ->
-                Collections.list(candidate.inetAddresses).any { it is Inet6Address }
+                Collections.list(candidate.inetAddresses).any {
+                    it is Inet6Address && it.isLinkLocalAddress
+                }
             }
-        assumeTrue(ipv6Interface != null, "this JVM exposes no IPv6-capable interface")
+        assumeTrue(ipv6Interface != null, "this JVM exposes no link-local IPv6 interface")
         val networkInterface = assertNotNull(ipv6Interface)
         var fallbackCalled = false
         val fallback = object : Dns {
