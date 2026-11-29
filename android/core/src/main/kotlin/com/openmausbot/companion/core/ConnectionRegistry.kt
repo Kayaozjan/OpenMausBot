@@ -44,10 +44,22 @@ data class ConnectionRegistry(
     }
 
     fun matchingConnection(candidate: Connection): Connection? {
+        // Relay-only addresses can be shared placeholders, not server identities.
+        // Match two pinned records by their full public identity, never by URL.
+        if (candidate.relayDescriptor != null) {
+            val expected = (RelayPairingPolicy.parse(candidate.relayDescriptor) as? RelayPairingPolicy.Parsed.Valid)?.descriptor
+                ?: return null
+            return connections.firstOrNull { saved ->
+                val actual = saved.relayDescriptor?.let {
+                    (RelayPairingPolicy.parse(it) as? RelayPairingPolicy.Parsed.Valid)?.descriptor
+                }
+                actual != null && actual.k == expected.k && actual.h == expected.h
+            }
+        }
         val candidateRoutes = candidate.orderedEndpoints.map { it.url }.toSet()
         if (candidateRoutes.isEmpty()) return null
         return connections.firstOrNull { saved ->
-            saved.orderedEndpoints.any { it.url in candidateRoutes }
+            saved.relayDescriptor == null && saved.orderedEndpoints.any { it.url in candidateRoutes }
         }
     }
 

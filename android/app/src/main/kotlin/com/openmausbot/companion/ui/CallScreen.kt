@@ -3,6 +3,7 @@ package com.openmausbot.companion.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -12,10 +13,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+
 import com.openmausbot.companion.R
 import com.openmausbot.companion.audio.CallSpeaker
 import com.openmausbot.companion.core.Bot
@@ -71,11 +71,17 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     val speaker = remember { CallSpeaker(context) }
     val state by session.state.collectAsState()
-    val current = state.bot(bot.id) ?: bot
+    val current = state.bot(bot.id)?.takeIf { it.threadId == bot.threadId } ?: bot
     val messages = remember(state, current.threadId) { state.visibleTranscript(current.threadId) }
     val transcript by microphone.transcript.collectAsState()
     val microphoneError by microphone.error.collectAsState()
     val speaking by speaker.isSpeaking.collectAsState()
+    val listening by microphone.isListening.collectAsState()
+    val starting by microphone.isStarting.collectAsState()
+    val ready by microphone.readyForSpeech.collectAsState()
+    val inputLevel by microphone.inputLevel.collectAsState()
+    val sendError by session.actionErrorFlow.collectAsState()
+    val persian = true
 
     var phase by remember { mutableStateOf(CallPhase.LISTENING) }
     var note by remember { mutableStateOf<String?>(null) }
@@ -89,7 +95,7 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
     fun listen() {
         phase = CallPhase.LISTENING
         note = null
-        microphone.listenForTurn(CallRules.ENDPOINT_GAP_MILLIS) { heard ->
+        microphone.listenForTurn(CallRules.ENDPOINT_GAP_MILLIS, preferredLanguage = if (persian) "fa-IR" else null) { heard ->
             val said = heard.trim()
             if (said.isEmpty()) {
                 listen()
@@ -176,7 +182,15 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
         }
     }
 
-    LaunchedEffect(microphoneError) { microphoneError?.let { note = it } }
+    LaunchedEffect(microphoneError) {
+        if (microphoneError != null) note = "میکروفون یا تشخیص فارسی آماده نیست. مجوز صدا را بررسی و دوباره تلاش کن."
+    }
+    LaunchedEffect(sendError) {
+        if (sendError != null && phase == CallPhase.SENDING) {
+            note = "ارسال پیام صوتی ناموفق بود. پاسخ سرویس را در چت بررسی کن."
+            phase = CallPhase.LISTENING
+        }
+    }
 
     fun hangUp() {
         sayGeneration += 1
@@ -199,105 +213,78 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
         }
     }
 
-    Dialog(
-        onDismissRequest = ::hangUp,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    // Keep the conversation visible. Only this compact card is inserted above
+    // the composer; RMS is a live device signal, not a fabricated listening pulse.
+    val breath by rememberInfiniteTransition(label = "voiceReply").animateFloat(
+        initialValue = 1f,
+        targetValue = 1.12f,
+        animationSpec = infiniteRepeatable(tween(450), RepeatMode.Reverse),
+        label = "speaking",
+    )
+    val targetScale = if (speaking) breath else if (listening) 1f + inputLevel * 0.22f else 1f
+    val scale by animateFloatAsState(targetScale, tween(120), label = "micLevel")
+    val retry = phase == CallPhase.LISTENING && !listening && !starting
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 3.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(18.dp))
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BackHandler { hangUp() }
-        val tint = Color(MausPalette.argb(current.color))
-        val pulse = rememberInfiniteTransition(label = "speaking")
-        val breathe by pulse.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.06f,
-            animationSpec = infiniteRepeatable(tween(600), RepeatMode.Reverse),
-            label = "breathe",
+        MausAvatar(
+            color = current.color,
+            size = 44.dp,
+            state = when {
+                speaking -> MausState.EXCITED
+                listening -> MausState.LISTENING
+                phase == CallPhase.WORKING -> MausState.THINKING
+                else -> MausState.IDLE
+            },
+            animated = speaking || listening,
+            modifier = Modifier.graphicsLayer { scaleX = scale; scaleY = scale },
         )
-        val (leftIcon, leftLabel, leftEnabled) = Triple(R.drawable.ic_pan_tool, "Interrupt and speak", phase == CallPhase.SPEAKING)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface)
-                .background(tint.copy(alpha = 0.18f))
-                .systemBarsPadding(),
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(24.dp),
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(current.name, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1)
+            Text(
+                when {
+                    retry -> "برای شروع دوباره لمس کن"
+                    starting || (phase == CallPhase.LISTENING && !ready) -> "آماده‌سازی میکروفون"
+                    else -> CallRules.voicePhaseText(phase, current.name, persian, listening && ready, speaking)
+                },
+                fontSize = 12.sp,
+                color = secondaryTint,
+            )
+            if (listening && transcript.isNotBlank()) {
+                Text(transcript, fontSize = 13.sp, maxLines = 2)
+            }
+            note?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp, maxLines = 3) }
+        }
+        if (retry || phase == CallPhase.SPEAKING) {
+            TouchTarget(
+                onClick = { if (retry) listen() else interrupt() },
+                contentDescription = if (retry) "شروع دوباره شنیدن" else "قطع صحبت و شنیدن",
+                size = 44.dp,
             ) {
-                Spacer(Modifier.weight(1f))
-                BotAvatar(
-                    bot = current,
-                    size = 160.dp,
-                    state = if (phase == CallPhase.SPEAKING) MausState.HAPPY else MausState.forChat(Chat.BotChat(current), messages.lastOrNull()),
-                    contentDescription = "${current.name} avatar",
-                    modifier = Modifier.graphicsLayer {
-                        val scale = if (phase == CallPhase.SPEAKING) breathe else 1f
-                        scaleX = scale
-                        scaleY = scale
-                    },
+                Icon(
+                    painter = painterResource(if (retry) R.drawable.ic_mic else R.drawable.ic_pan_tool),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
                 )
-                Text(text = current.name, fontSize = 28.sp, fontWeight = FontWeight.SemiBold)
-                Text(text = CallRules.phaseText(phase, current.name), fontSize = 17.sp, color = secondaryTint)
-                if (transcript.isNotEmpty() && phase == CallPhase.LISTENING) {
-                    Text(
-                        text = transcript,
-                        fontSize = 17.sp,
-                        textAlign = TextAlign.Center,
-                        maxLines = 4,
-                        modifier = Modifier.padding(horizontal = 28.dp),
-                    )
-                }
-                note?.let {
-                    Text(
-                        text = it,
-                        fontSize = 14.sp,
-                        color = Color(0xFFFF9800),
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 28.dp),
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(40.dp),
-                    modifier = Modifier.padding(bottom = 36.dp),
-                ) {
-                    TouchTarget(
-                        onClick = ::interrupt,
-                        enabled = leftEnabled,
-                        size = 68.dp,
-                        contentDescription = leftLabel,
-                        modifier = Modifier.graphicsLayer { alpha = if (leftEnabled) 1f else 0.35f },
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .background(secondaryTint.copy(alpha = 0.18f), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(leftIcon),
-                                contentDescription = null,
-                                modifier = Modifier.size(26.dp),
-                            )
-                        }
-                    }
-                    TouchTarget(onClick = ::hangUp, size = 68.dp, contentDescription = "End call") {
-                        Box(
-                            modifier = Modifier
-                                .size(68.dp)
-                                .background(Color(0xFFD94B52), CircleShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_call_end),
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(28.dp),
-                            )
-                        }
-                    }
-                }
+            }
+        }
+        TouchTarget(onClick = ::hangUp, size = 44.dp, contentDescription = "پایان تماس صوتی") {
+            Box(
+                modifier = Modifier.size(32.dp).background(Color(0xFFD94B52), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_voice_close),
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

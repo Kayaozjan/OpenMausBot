@@ -430,6 +430,45 @@ class SpeechDictationTest {
         assertNull(dictation.error.value)
     }
 
+    @Test
+    fun persianNoMatchOnDeviceTriesDefaultBeforeGivingUp() {
+        val fake = FakeEngineFactory(
+            FakeEngineFactory.OpenerSpec(isOnDevice = true),
+            FakeEngineFactory.OpenerSpec(isOnDevice = false),
+        )
+        val dictation = newDictation(fake, granted = true)
+        dictation.toggle(capturing = "", preferredLanguage = "fa-IR")
+        fake.engine!!.listener!!.onError(SpeechEngine.ErrorKind.NO_SPEECH)
+        assertFalse(fake.engine!!.isOnDevice)
+        assertEquals("fa-IR", fake.engine!!.lastRequest!!.languageTag)
+        assertTrue(dictation.isListening.value)
+        assertNull(dictation.error.value)
+    }
+
+    @Test
+    fun explicitPersianDoesNotFallBackToEnglishAndLevelResets() {
+        val fake = FakeEngineFactory(
+            FakeEngineFactory.OpenerSpec(isOnDevice = true),
+            FakeEngineFactory.OpenerSpec(isOnDevice = false),
+        )
+        val dictation = newDictation(fake, granted = true)
+        dictation.toggle(capturing = "", preferredLanguage = "fa-IR")
+        assertEquals("fa-IR", fake.engine!!.lastRequest!!.languageTag)
+        fake.engine!!.listener!!.onError(SpeechEngine.ErrorKind.LANGUAGE)
+        assertEquals("fa", fake.engine!!.lastRequest!!.languageTag)
+        fake.engine!!.listener!!.onError(SpeechEngine.ErrorKind.LANGUAGE)
+        assertFalse(fake.engine!!.isOnDevice)
+        assertEquals("fa-IR", fake.engine!!.lastRequest!!.languageTag)
+        fake.engine!!.listener!!.onLevel(10f)
+        assertTrue(dictation.readyForSpeech.value)
+        assertEquals(1f, dictation.inputLevel.value)
+        fake.engine!!.listener!!.onPartial("سلام")
+        assertEquals("سلام", dictation.transcript.value)
+        dictation.stop()
+        assertEquals(0f, dictation.inputLevel.value)
+        assertFalse(dictation.readyForSpeech.value)
+    }
+
     private fun newDictation(
         fake: FakeEngineFactory,
         granted: Boolean,
@@ -609,7 +648,7 @@ class SpeechDictationTurnTest {
         val dictation = newDictation(fake)
         val turns = mutableListOf<String>()
         dictation.listenForTurn(850) { turns += it }
-        fake.listener!!.onError(SpeechEngine.ErrorKind.FAILED)
+        fake.listener!!.onError(SpeechEngine.ErrorKind.NO_SPEECH)
         assertEquals(listOf(""), turns)
         assertNull(dictation.error.value)
     }
@@ -630,6 +669,18 @@ class SpeechDictationTurnTest {
         tick(2_000)
         assertTrue(turns.isEmpty())
         assertTrue(dictation.isListening.value)
+    }
+
+    @Test
+    fun aRecognizerThatNeverBecomesReadyStopsWithRetryableError() {
+        val fake = TurnFakeFactory()
+        val dictation = newDictation(fake)
+        val turns = mutableListOf<String>()
+        dictation.listenForTurn(850, preferredLanguage = "fa-IR") { turns += it }
+        tick(12_001)
+        assertFalse(dictation.isListening.value)
+        assertEquals(SpeechDictation.START_FAILED_MESSAGE, dictation.error.value)
+        assertTrue(turns.isEmpty())
     }
 
     private class TurnFakeFactory : SpeechEngineFactory {

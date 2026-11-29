@@ -8,6 +8,9 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.hasSetTextAction
 import com.openmausbot.companion.permissions.CompanionPermissions
 import com.openmausbot.companion.ui.CompanionTheme
 import com.openmausbot.companion.ui.LocalCompanion
@@ -69,7 +72,7 @@ class PairingDiscoveryTimingTest {
         mount(scene)
 
         compose.onNodeWithText("Scan QR Code").assertIsDisplayed()
-        compose.onNodeWithText(otherWays).assertIsDisplayed()
+        compose.onNodeWithText(otherWays).performScrollTo().assertIsDisplayed()
 
         assertEquals(
             0,
@@ -88,10 +91,10 @@ class PairingDiscoveryTimingTest {
         val scene = scene()
         mount(scene)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
 
-        compose.onNodeWithText(discoveryHeader).assertIsDisplayed()
+        compose.onNodeWithText(discoveryHeader).performScrollTo().assertIsDisplayed()
         assertEquals(1, scene.discovery.starts.value)
         assertEquals(1, scene.discovery.active.value)
         assertEquals(
@@ -113,11 +116,11 @@ class PairingDiscoveryTimingTest {
         val scene = scene()
         mount(scene)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
         assertEquals(1, scene.discovery.active.value)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
 
         compose.onNodeWithText(discoveryHeader).assertDoesNotExist()
@@ -139,7 +142,7 @@ class PairingDiscoveryTimingTest {
         )
         mount(scene)
 
-        compose.onNodeWithText(otherWays).performClick()
+        compose.onNodeWithText(otherWays).performScrollTo().performClick()
         compose.waitForIdle()
 
         assertEquals(1, scene.discovery.starts.value)
@@ -189,4 +192,42 @@ class PairingDiscoveryTimingTest {
         gate.complete(Unit)
         compose.waitForIdle()
     }
+
+    @Test
+    fun `pasted relay link opens confirmation without discovery or redemption`() {
+        val scene = scene()
+        mount(scene)
+        // P-256 public generator point and synthetic one-time test code.
+        val publicPoint = ("04" +
+            "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296" +
+            "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")
+            .chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val b64 = java.util.Base64.getUrlEncoder().withoutPadding()
+        val descriptor = """{"v":1,"k":"${b64.encodeToString(publicPoint)}","h":"${b64.encodeToString(ByteArray(16){7})}","r":["relay1.openmausbot.com"]}"""
+        val link = "openmausbot://pair?address=relay-only.invalid:443&code=123456&e2e=" +
+            b64.encodeToString(descriptor.toByteArray(Charsets.UTF_8))
+        compose.onNodeWithText("Paste Relay Link").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput(link)
+        compose.onNodeWithText("بررسی لینک و ادامه").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("تأیید هویت و ادامه").performScrollTo().assertIsDisplayed()
+        assertEquals(0, scene.discovery.starts.value)
+        assertEquals(emptyList(), scene.asked())
+        compose.onNodeWithText("بازگشت").performScrollTo().performClick()
+        compose.onNodeWithText("Paste Relay Link").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun `direct IP entry does not start network discovery`() {
+        val scene = scene()
+        mount(scene)
+        compose.onNodeWithText("Connect with IP").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextInput("127.0.0.1:8810")
+        compose.onNodeWithText("Continue").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Connect").performScrollTo().assertIsNotEnabled()
+        assertEquals(0, scene.discovery.starts.value)
+        assertEquals(emptyList(), scene.asked())
+    }
+
 }

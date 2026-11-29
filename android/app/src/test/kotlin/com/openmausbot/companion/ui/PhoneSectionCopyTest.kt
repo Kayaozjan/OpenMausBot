@@ -54,7 +54,7 @@ class PhoneSectionCopyTest {
             "the Tailscale hint must name Phone settings",
         )
         assertTrue(
-            source.contains("Whatever Phone settings on your computer shows — "),
+            source.contains("آدرس و پورت نمایش‌داده‌شده در OpenMausBot → Settings → Phone را وارد کن."),
             "the manual-address footnote must name Phone settings",
         )
     }

@@ -254,7 +254,7 @@ private fun LoadedChat(
     var showingPlus by remember(threadId) { mutableStateOf(false) }
     // The bot on the line. Not saveable: a call does not survive a rotation's
     // teardown of the audio session any better than a phone call would.
-    var showingCall by remember { mutableStateOf(false) }
+    var showingCall by remember(threadId) { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -520,6 +520,7 @@ private fun LoadedChat(
                 first = false
                 return@collect
             }
+            if (dictation.isCallCapture) return@collect
             val merged = Dictation.draft(base = dictation.base, transcript = next)
             composer.onDictation(merged)
             publishFrom(composer)
@@ -529,10 +530,9 @@ private fun LoadedChat(
         if (dictationListening) focusManager.clearFocus()
     }
     // Stop when computer / tasks / profile / plus open — matching ChatView.swift.
-    LaunchedEffect(showingPlus) { if (showingPlus) dictation.stop() }
-    LaunchedEffect(showingTasks) { if (showingTasks) dictation.stop() }
-    LaunchedEffect(showingProfile) { if (showingProfile) dictation.stop() }
-    LaunchedEffect(showingCall) { if (showingCall) dictation.stop() }
+    LaunchedEffect(showingPlus) { if (showingPlus) { showingCall = false; dictation.stop() } }
+    LaunchedEffect(showingTasks) { if (showingTasks) { showingCall = false; dictation.stop() } }
+    LaunchedEffect(showingProfile) { if (showingProfile) { showingCall = false; dictation.stop() } }
 
     val connection by session.connection.collectAsState()
     LaunchedEffect(chatId, threadId, connection?.id) {
@@ -670,6 +670,7 @@ private fun LoadedChat(
      * behind would send it again on the next tap of the send button.
      */
     fun submit(explicitText: String? = null) {
+        showingCall = false
         // Cancels an in-flight permission prompt before it can open the
         // microphone after the message has already been sent.
         dictation.stop()
@@ -773,7 +774,8 @@ private fun LoadedChat(
     // Back dismisses an open panel before it leaves the screen — the platform's
     // own gesture, applied to the HUD the way it already was to the + sheet.
     BackHandler(enabled = !showingPlus && hudOpen) { closeHud() }
-    BackHandler(enabled = !showingPlus && !hudOpen) { leaveToRoster() }
+    BackHandler(enabled = !showingPlus && !hudOpen && !showingCall) { leaveToRoster() }
+    BackHandler(enabled = showingCall) { showingCall = false }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -919,10 +921,7 @@ private fun LoadedChat(
                         dictation.stop()
                         if (bot != null) onOpenComputer(bot.id)
                     },
-                    onCall = {
-                        focusManager.clearFocus()
-                        showingCall = true
-                    },
+
                     // A bot's face and its name pill are both the door to its
                     // profile; a room has no profile, so its pill opens the same
                     // sheet the + does.
@@ -941,6 +940,9 @@ private fun LoadedChat(
                 )
             }
 
+            if (showingCall && bot != null) {
+                CallScreen(bot = bot, onDismiss = { showingCall = false })
+            }
             Composer(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
@@ -958,7 +960,7 @@ private fun LoadedChat(
                 commands = commands,
                 chips = predictiveChips,
                 plusOpen = showingPlus,
-                dictationListening = dictationListening,
+                dictationListening = dictationListening && !showingCall,
                 dictationLocked = dictationLocked,
                 dictationError = dictationError,
                 attachments = attachments,
@@ -1012,8 +1014,21 @@ private fun LoadedChat(
                 },
                 onToggleDictation = {
                     focusManager.clearFocus()
-                    dictation.toggle(capturing = draft)
+                    if (showingCall) {
+                        showingCall = false
+                    } else {
+                        dictation.toggle(capturing = draft, preferredLanguage = "fa-IR")
+                    }
                 },
+                onToggleCall = if (bot != null) ({
+                    focusManager.clearFocus()
+                    if (showingCall) showingCall = false
+                    else {
+                        dictation.stop()
+                        showingCall = true
+                    }
+                }) else null,
+                callActive = showingCall,
                 onSend = { submit() },
                 onToggleHud = {
                     dictation.stop()
@@ -1072,9 +1087,7 @@ private fun LoadedChat(
         )
     }
 
-    if (showingCall && bot != null) {
-        CallScreen(bot = bot, onDismiss = { showingCall = false })
-    }
+
 }
 
 private fun share(
@@ -1127,7 +1140,7 @@ private fun ChatHeader(
     unreadElsewhere: Int,
     onBack: () -> Unit,
     onWatchComputer: () -> Unit,
-    onCall: () -> Unit,
+
     onOpenProfile: () -> Unit,
     onOpenThreads: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1159,12 +1172,7 @@ private fun ChatHeader(
             Spacer(Modifier.weight(1f))
             // The computer is a bot idea; a room has none (§12). So is a call.
             if (chat is Chat.BotChat) {
-                ChromeButton(
-                    painter = painterResource(R.drawable.ic_phone),
-                    contentDescription = "Call ${chat.name}",
-                    onClick = onCall,
-                )
-                Spacer(Modifier.size(8.dp))
+
                 ChromeButton(
                     painter = painterResource(R.drawable.ic_display),
                     contentDescription = "Watch ${chat.name}'s computer",
@@ -1451,6 +1459,8 @@ private fun Composer(
     onTogglePlus: () -> Unit,
     onDraftChange: (String) -> Unit,
     onToggleDictation: () -> Unit,
+    onToggleCall: (() -> Unit)?,
+    callActive: Boolean,
     onSend: () -> Unit,
     onToggleHud: () -> Unit,
     onCloseHud: () -> Unit,
@@ -1734,6 +1744,27 @@ private fun Composer(
                     }
                 }
 
+                if (onToggleCall != null) {
+                    TouchTarget(
+                        onClick = onToggleCall,
+                        contentDescription = if (callActive) "پایان تماس صوتی" else "دستیار صوتی",
+                    ) {
+                        Box(
+                            modifier = Modifier.size(32.dp).background(
+                                if (callActive) Color(0xFFD94B52).copy(alpha = 0.2f)
+                                else secondaryTint.copy(alpha = 0.12f), CircleShape,
+                            ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = painterResource(if (callActive) R.drawable.ic_voice_close else R.drawable.ic_voice_wave),
+                                contentDescription = null,
+                                tint = if (callActive) Color(0xFFD94B52) else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                }
                 TouchTarget(onClick = onSend, enabled = canSend) {
                     Box(
                         modifier = Modifier

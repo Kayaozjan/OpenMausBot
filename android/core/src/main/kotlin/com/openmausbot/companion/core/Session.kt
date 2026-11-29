@@ -133,6 +133,10 @@ class Session(
 
     private var registry = ConnectionRegistry()
     private var client: CompanionClient? = null
+        set(value) {
+            if (field !== value) field?.closeRelayTransport()
+            field = value
+        }
     private var token: String? = null
     private var rotation = CandidateRotation(emptyList())
     private var streamJob: Job? = null
@@ -314,6 +318,12 @@ class Session(
         }
         val outcome = pairFn(invited, credential, deviceName, requestId)
         val paired = outcome.response
+        invited.relayDescriptor?.let { pinned ->
+            val update = paired.e2e ?: throw RelayAuthFailure()
+            if (RelayPairingPolicy.reviewAuthenticatedUpdate(pinned, update) !is RelayReview.Confirm) {
+                throw RelayAuthFailure()
+            }
+        }
         var stored = outcome.connection.copy(
             allowedRouteKinds = invited.allowedRouteKinds,
             allowedLocalRouteURLs = invited.allowedLocalRouteURLs,
@@ -867,8 +877,16 @@ class Session(
                     return
                 }
                 val apiError = error as? APIError
-                if (apiError?.isUnauthorized == true) {
+                val relayFailure = generateSequence(error) { it.cause }
+                    .firstOrNull { it is RelayAuthFailure || it is RelayRevoked }
+                if (apiError?.isUnauthorized == true || relayFailure is RelayRevoked) {
+                    activeClient.closeRelayTransport()
                     _status.value = Status.Unauthorized
+                    return
+                }
+                if (relayFailure is RelayAuthFailure) {
+                    activeClient.closeRelayTransport()
+                    _status.value = Status.Offline(relayFailure.message ?: "Verify the computer again.")
                     return
                 }
                 _status.value = Status.Offline(failureMessage(error))
@@ -945,6 +963,9 @@ class Session(
      */
     private fun advanceRouteLocked(error: Throwable): RouteMove? {
         val connection = _connection.value ?: return null
+        // The relay socket owns its encrypted route and retry state. Replacing
+        // it during legacy endpoint rotation would discard its terminal failure.
+        if (connection.relayDescriptor != null) return null
         val failed = rotation.currentEndpoint
             ?: connection.activeEndpoint
             ?: CompanionEndpoint.direct(connection.host, connection.port, priority = 10_000)
@@ -2014,6 +2035,20 @@ class Session(
             throw error
         } catch (error: Throwable) {
             error.message ?: "Couldn't change the voice engine."
+        }
+    }
+
+    suspend fun techochefRelease(packageId: String, installed: Long): TechochefRelease? {
+        val bond = _connection.value ?: return null
+        if (bond.relayDescriptor == null || _status.value != Status.Live) return null
+        val current = client ?: return null
+        return try {
+            val offer = current.techochefRelease(packageId, TechochefUpdatePolicy.channel(packageId))
+            if (_connection.value?.id != bond.id || client !== current) null
+            else TechochefUpdatePolicy.accept(offer, packageId, installed)
+        } catch (error: Throwable) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            null // Old servers have no update feed; keep the existing chat working.
         }
     }
 

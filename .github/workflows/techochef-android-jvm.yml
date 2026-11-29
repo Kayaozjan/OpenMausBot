@@ -1,0 +1,93 @@
+name: Techochef Android JVM and preview gate
+
+on:
+  pull_request:
+    branches:
+      - android-release/v1.5.0
+    paths:
+      - "android/**"
+      - ".github/workflows/techochef-android-jvm.yml"
+  push:
+    branches:
+      - feat/techochef-android-jvm-voice-20261129
+
+permissions:
+  contents: read
+
+concurrency:
+  group: techochef-android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-jvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out exact reviewed branch and fixture history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Node 24 for synthetic local Relay fixture
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Android SDK with accepted platform licenses
+        uses: android-actions/setup-android@v3
+        with:
+          # Action v3 defaults to the removed legacy 'tools' package;
+          # explicitly request modern SDK components instead.
+          packages: 'platform-tools build-tools;37.0.0'
+      - name: Install Android 37 preview platform by its published package ID
+        shell: bash
+        run: |
+          set -euo pipefail
+          # compileSdk=37 requires the Android 37.0 platform (not android-37).
+          sdkmanager --channel=3 --install 'platforms;android-37.0'
+      - name: Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+      - name: Resolve immutable synthetic Node fixture from reviewed upstream snapshot
+        shell: bash
+        run: |
+          set -euo pipefail
+          FIXTURE_SHA="0af84856e0c7945635853886fa4f035677319e3b"
+          git cat-file -e "${FIXTURE_SHA}^{commit}"
+          git worktree add --detach "$RUNNER_TEMP/techochef-relay-fixture" "$FIXTURE_SHA"
+          test -f "$RUNNER_TEMP/techochef-relay-fixture/companion/src/e2e/interop-server.ts"
+          echo "OMB_RELAY_FIXTURE_ROOT=$RUNNER_TEMP/techochef-relay-fixture" >> "$GITHUB_ENV"
+      - name: Compile and run all core and app JVM tests plus preview
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=1 \
+            :core:cleanTest :core:test \
+            :app:cleanTest :app:testDebugUnitTest :app:assemblePreview
+      - name: Report JUnit outcomes (never skip failures)
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+          root=Path("android")
+          count=failed=errors=skipped=0
+          for part in ("core","app"):
+              files=list((root/part/"build"/"test-results").rglob("TEST-*.xml"))
+              print(f"{part}: JUnit XML classes={len(files)}")
+              for file in files:
+                  tree=ET.parse(file).getroot()
+                  count+=int(tree.get("tests","0"))
+                  failed+=int(tree.get("failures","0"))
+                  errors+=int(tree.get("errors","0"))
+                  skipped+=int(tree.get("skipped","0"))
+          print(f"Tests={count} Fail={failed} Error={errors} Skipped={skipped}")
+          if count != 1606 or failed or errors or skipped:
+              raise SystemExit("FAIL: JUnit evidence not equal to reviewed 1606/1606; do not release")
+          PY
