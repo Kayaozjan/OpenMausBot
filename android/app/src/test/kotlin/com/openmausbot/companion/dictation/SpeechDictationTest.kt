@@ -469,6 +469,59 @@ class SpeechDictationTest {
         assertFalse(dictation.readyForSpeech.value)
     }
 
+    @Test
+    fun staleFocusFromRetiredRecognizerDoesNotStopComposerFallback() {
+        val fake = FakeEngineFactory(
+            FakeEngineFactory.OpenerSpec(isOnDevice = true),
+            FakeEngineFactory.OpenerSpec(isOnDevice = false),
+        )
+        val focus = FakeFocus(grant = true)
+        val dictation = SpeechDictation(
+            engineFactory = fake,
+            hasRecordAudio = { true },
+            requestRecordAudio = { it(true) },
+            focus = focus,
+            preferredLanguages = { listOf("fa-IR") },
+            currentLocale = { Locale.US },
+            postMain = { it() },
+        )
+        dictation.toggle("", "fa-IR")
+        val retiredFocus = focus.interrupt!!
+        fake.engine!!.listener!!.onError(SpeechEngine.ErrorKind.FAILED)
+        assertFalse(fake.engine!!.isOnDevice)
+        retiredFocus()
+        assertTrue(dictation.isListening.value)
+        fake.engine!!.listener!!.onPartial("test")
+        assertEquals("test", dictation.transcript.value)
+    }
+
+    @Test
+    fun cancellationDuringRetiredRecognizerTeardownDoesNotStopCallFallback() {
+        val fake = FakeEngineFactory(
+            FakeEngineFactory.OpenerSpec(isOnDevice = true),
+            FakeEngineFactory.OpenerSpec(isOnDevice = false),
+        )
+        var heard: String? = null
+        val dictation = SpeechDictation(
+            engineFactory = fake,
+            hasRecordAudio = { true },
+            requestRecordAudio = { it(true) },
+            focus = FakeFocus(grant = true),
+            preferredLanguages = { listOf("fa-IR") },
+            currentLocale = { Locale.US },
+            postMain = { it() },
+            postDelayed = { _, _ -> },
+        )
+        dictation.listenForTurn(1000L, "fa-IR") { heard = it }
+        val first = fake.engine!!
+        first.cancelCallback = { first.listener!!.onError(SpeechEngine.ErrorKind.CANCELLED) }
+        first.listener!!.onError(SpeechEngine.ErrorKind.FAILED)
+        assertTrue(dictation.isListening.value)
+        assertFalse(fake.engine!!.isOnDevice)
+        fake.engine!!.listener!!.onFinal("test")
+        assertEquals("test", heard)
+    }
+
     private fun newDictation(
         fake: FakeEngineFactory,
         granted: Boolean,
@@ -523,6 +576,7 @@ class SpeechDictationTest {
             private set
         var lastRequest: RecognitionRequest? = null
             private set
+        var cancelCallback: (() -> Unit)? = null
         var cancels = 0
             private set
         var destroys = 0
@@ -536,6 +590,7 @@ class SpeechDictationTest {
 
         override fun cancel() {
             cancels += 1
+            cancelCallback?.invoke()
         }
 
         override fun destroy() {

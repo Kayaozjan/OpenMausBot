@@ -235,11 +235,11 @@ class SpeechDictation internal constructor(
      * [sessionGen] must be the generation that owned the focus request so a
      * delayed runnable from session A cannot stop session B.
      */
-    fun onAudioInterrupted(sessionGen: Int) {
+    fun onAudioInterrupted(sessionGen: Int, sessionAttempt: Int) {
         // Never take [lock] re-entrantly from inside focus.request().
         postMain {
             synchronized(lock) {
-                if (sessionGen != generation || stopping) return@synchronized
+                if (sessionGen != generation || sessionAttempt != attempt || stopping) return@synchronized
                 stopLocked()
             }
         }
@@ -337,15 +337,15 @@ class SpeechDictation internal constructor(
             return
         }
 
-        if (!focus.request(onInterrupted = { onAudioInterrupted(gen) })) {
+        val attemptId = ++attempt
+        if (!focus.request(onInterrupted = { onAudioInterrupted(gen, attemptId) })) {
             next.destroy()
+            focus.abandon()
             _isStarting.value = false
             _error.value = START_FAILED_MESSAGE
             return
         }
 
-        attempt += 1
-        val attemptId = attempt
         engine = next
         _readyForSpeech.value = false
         captureStartedAt = clock()
@@ -367,14 +367,12 @@ class SpeechDictation internal constructor(
                     localeIndex = localeIndex,
                 ),
             )
-            if (gen != generation || stopping) {
-                teardownLocked(abandonFocus = true)
-                _isStarting.value = false
-                return
-            }
+            // Synchronous callbacks may have ended or replaced this attempt.
+            if (gen != generation || stopping || attemptId != attempt || engine !== next) return
             _isStarting.value = false
             _isListening.value = true
         } catch (_: Exception) {
+            if (gen != generation || stopping || attemptId != attempt || engine !== next) return
             teardownLocked(abandonFocus = true)
             // startListening threw — try the next locale, then the next engine.
             attemptLocked(openers, locales, openerIndex, localeIndex + 1, gen)
@@ -396,6 +394,8 @@ class SpeechDictation internal constructor(
     }
 
     private fun teardownLocked(abandonFocus: Boolean) {
+        // Invalidate callbacks before cancel or audio-focus abandonment.
+        attempt += 1
         val current = engine
         engine = null
         current?.cancel()
