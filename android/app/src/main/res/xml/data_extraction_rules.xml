@@ -18,6 +18,9 @@
             path="companion_device_token.xml" />
         <exclude
             domain="sharedpref"
+            path="__androidx_security_crypto_encrypted_prefs__.xml" />
+        <exclude
+            domain="sharedpref"
             path="openmaus.permissions.xml" />
         <exclude
             domain="sharedpref"
@@ -27,6 +30,9 @@
         <exclude
             domain="sharedpref"
             path="companion_device_token.xml" />
+        <exclude
+            domain="sharedpref"
+            path="__androidx_security_crypto_encrypted_prefs__.xml" />
         <exclude
             domain="sharedpref"
             path="openmaus.permissions.xml" />
