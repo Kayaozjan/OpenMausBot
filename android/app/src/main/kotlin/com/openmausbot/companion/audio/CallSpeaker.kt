@@ -41,7 +41,7 @@ class CallSpeaker internal constructor(
             generation
         }
         try {
-            focus.request(onInterrupted = { stop() })
+            if (!focus.request(onInterrupted = { stop() })) return false
             for (clip in clips) {
                 val done = CompletableDeferred<Boolean>()
                 val started = synchronized(lock) {
@@ -55,13 +55,15 @@ class CallSpeaker internal constructor(
                 }
                 if (!started) {
                     synchronized(lock) { releaseCurrentLocked() }
-                    continue
+                    return false
                 }
-                done.await()
+                val played = done.await()
                 synchronized(lock) {
                     if (generation != mine) return false
                     releaseCurrentLocked()
+                    finished = null
                 }
+                if (!played) return false
             }
             return synchronized(lock) { generation == mine }
         } finally {

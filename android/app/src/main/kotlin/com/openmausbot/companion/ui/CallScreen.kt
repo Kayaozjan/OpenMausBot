@@ -127,7 +127,9 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
                 clips += session.speak(utterance, current.voice)
             }
             if (sayGeneration != mine) return false
-            speaker.speak(clips) && sayGeneration == mine
+            val played = speaker.speak(clips)
+            if (!played && sayGeneration == mine) note = "Audio playback failed."
+            sayGeneration == mine
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
