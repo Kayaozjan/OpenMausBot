@@ -50,6 +50,8 @@ internal fun GeminiPreviewCall(onDismiss: () -> Unit) {
                 status = "تماس پایان یافت"
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: GeminiQaFailure) {
+                status = "تماس برقرار نشد (" + e.code + ")"
             } catch (_: Exception) {
                 status = "تماس برقرار نشد. مجوز صدا و فعال بودن Gemini روی رایانه را بررسی کن."
             }
@@ -77,6 +79,8 @@ internal fun GeminiPreviewCall(onDismiss: () -> Unit) {
     }
 }
 
+private class GeminiQaFailure(val code: String) : Exception()
+
 @SuppressLint("MissingPermission")
 private suspend fun runGeminiAudio(grant: GeminiLiveGrant, onReady: () -> Unit) = withContext(Dispatchers.IO) {
     val ready = CompletableDeferred<Unit>()
@@ -91,15 +95,15 @@ private suspend fun runGeminiAudio(grant: GeminiLiveGrant, onReady: () -> Unit) 
     }, {
         ready.completeExceptionally(IllegalStateException("Live connection closed"))
         ended.complete(Unit)
-    })
+    }, { code -> ready.completeExceptionally(GeminiQaFailure(code)) })
     var mic: AudioRecord? = null
     var sink: AudioTrack? = null
     try {
         transport.start(grant)
-        withTimeout(15_000) { ready.await() }
+        if (withTimeoutOrNull(15_000) { ready.await(); true } != true) throw GeminiQaFailure("SETUP-TIMEOUT")
         val recordBuffer = AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val playBuffer = AudioTrack.getMinBufferSize(24_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
-        check(recordBuffer > 0 && playBuffer > 0)
+        if (recordBuffer <= 0 || playBuffer <= 0) throw GeminiQaFailure("AUDIO-BUFFER")
         val record = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16_000, AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT, maxOf(3200, recordBuffer)).also { mic = it }
         val track = AudioTrack.Builder().setAudioAttributes(
@@ -109,10 +113,10 @@ private suspend fun runGeminiAudio(grant: GeminiLiveGrant, onReady: () -> Unit) 
             .setSampleRate(24_000).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
             .setBufferSizeInBytes(maxOf(4800, playBuffer)).setTransferMode(AudioTrack.MODE_STREAM)
             .build().also { sink = it }
-        check(record.state == AudioRecord.STATE_INITIALIZED && track.state == AudioTrack.STATE_INITIALIZED)
+        if (record.state != AudioRecord.STATE_INITIALIZED || track.state != AudioTrack.STATE_INITIALIZED) throw GeminiQaFailure("AUDIO-INIT")
         track.play()
         record.startRecording()
-        check(record.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+        if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) throw GeminiQaFailure("MIC-START")
         onReady()
         coroutineScope {
             val capture = launch {

@@ -9,7 +9,7 @@ import okio.ByteString
 import java.util.concurrent.TimeUnit
 
 /** One authorized provider session. No ERP actions or long-lived credentials. */
-class GeminiLiveTransport(private val onFrame: (GeminiVoiceWire.Frame) -> Unit, private val onEnded: () -> Unit) : AutoCloseable {
+class GeminiLiveTransport(private val onFrame: (GeminiVoiceWire.Frame) -> Unit, private val onEnded: () -> Unit, private val onFailureCode: (String) -> Unit = {}) : AutoCloseable {
     private val gate = GeminiLiveStreamGate()
     private val client = OkHttpClient.Builder()
         .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
@@ -34,9 +34,18 @@ class GeminiLiveTransport(private val onFrame: (GeminiVoiceWire.Frame) -> Unit, 
             override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
                 if (bytes.size > 2_000_000) finish() else receive(bytes.utf8())
             }
-            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { finish() }
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { onFailureCode("WS-CLOSE-" + code); finish() }
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) { finish() }
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { finish() }
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                onFailureCode(response?.let { "HTTP-" + it.code } ?: when (t) {
+                    is java.net.UnknownHostException -> "DNS"
+                    is javax.net.ssl.SSLException -> "TLS"
+                    is java.net.SocketTimeoutException -> "TIMEOUT"
+                    is java.net.ConnectException -> "CONNECT"
+                    else -> "PROVIDER-IO"
+                })
+                finish()
+            }
         })
     }
 
