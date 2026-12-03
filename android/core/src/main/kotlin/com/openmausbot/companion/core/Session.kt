@@ -2003,6 +2003,11 @@ class Session(
      * has no voice set up — so a call can say so rather than fall silent.
      * Throws: a call reads the failure itself instead of an action banner.
      */
+    suspend fun geminiLiveGrant(): GeminiLiveGrant {
+        val activeClient = client ?: throw APIError.Transport("This computer is offline.")
+        return activeClient.geminiLiveGrant()
+    }
+
     suspend fun prepareSpeech(text: String, voiceId: String?): PreparedSpeech {
         val activeClient = client ?: throw APIError.Transport("This computer is offline.")
         return activeClient.prepareSpeech(text, voiceId)

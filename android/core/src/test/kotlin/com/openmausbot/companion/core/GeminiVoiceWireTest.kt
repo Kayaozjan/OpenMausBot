@@ -1,4 +1,4 @@
-﻿package com.openmausbot.companion.core
+package com.openmausbot.companion.core
 
 import java.time.Instant
 import kotlin.test.*
@@ -10,7 +10,8 @@ class GeminiVoiceWireTest {
     private fun grant(url: String = endpoint, expires: String = "2026-11-20T00:01:00Z") =
         GeminiLiveGrant("synthetic-session", "auth_tokens/test", url, "models/gemini-3.8-live", expires)
     @Test fun grantOnlyForGoogleAndNotExpired() {
-        assertTrue(grant().socketUrl(now).endsWith("access_token=auth_tokens%2Ftest"))
+        assertEquals(endpoint, grant().socketUrl(now))
+        assertFalse(grant().socketUrl(now).contains("auth_tokens"))
         assertFails { grant("wss://example.org/ws").socketUrl(now) }
         assertFails { grant(endpoint + "?existing=1").socketUrl(now) }
         assertFails { grant(expires = "2026-11-19T23:59:59Z").socketUrl(now) }

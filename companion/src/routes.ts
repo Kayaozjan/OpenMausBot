@@ -207,6 +207,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // workspace ElevenLabs key; the phone receives labels or audio only.
   // `prepare` splits a reply into utterances the way the desktop does and
   // says whether the computer can voice them at all; it reads no key.
+  { method: "POST", path: /^\/api\/companion\/gemini-live\/grant$/ },
   { method: "POST", path: /^\/api\/tts\/prepare$/ },
   { method: "GET", path: /^\/api\/tts\/voices$/ },
   { method: "POST", path: /^\/api\/tts\/speak$/ },

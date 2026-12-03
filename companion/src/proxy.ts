@@ -16,6 +16,7 @@ import { request as httpRequest, type IncomingMessage, type ServerResponse } fro
 import type { Duplex } from "node:stream";
 
 import { bearerToken } from "./devices.ts";
+import { createGeminiLiveGrantIssuer, GEMINI_LIVE_GRANT } from "./gemini-live-grant.ts";
 import {
   COMPANION_ENDPOINT_KINDS,
   MAX_COMPANION_ENDPOINTS,
@@ -263,6 +264,7 @@ const forwardHeaders = (req: IncomingMessage, authenticatedDeviceId?: string, mu
  * the token, then replay the request to the harness over loopback and scrub
  * what comes back. Pairing is the one route that stops here. */
 export function createProxyHandler(options: ProxyOptions) {
+  const issueGeminiGrant = createGeminiLiveGrantIssuer();
   const viewers = new CompanionViewerRelay();
   const handle = function handle(req: IncomingMessage, res: ServerResponse): void {
     const path = (req.url ?? "/").split("?")[0];
@@ -346,6 +348,17 @@ export function createProxyHandler(options: ProxyOptions) {
     // default-deny checks above and never send it to the harness.
     if (method === "GET" && path === "/api/companion/endpoints") {
       return sendJson(res, 200, endpointSnapshot(options));
+    }
+
+    if (method === "POST" && path === GEMINI_LIVE_GRANT) {
+      res.setHeader("cache-control", "no-store");
+      if (req.headers["transfer-encoding"] || Number(req.headers["content-length"] ?? 0) !== 0) {
+        return sendJson(res, 400, { error: "No request body is accepted" });
+      }
+      void issueGeminiGrant(device?.id).then(result => {
+        if (!res.destroyed) sendJson(res, result.status, result.body);
+      });
+      return;
     }
 
     const mutationToken = device ? options.mutationToken?.() : undefined;

@@ -64,6 +64,13 @@ import kotlinx.coroutines.launch
  */
 @Composable
 internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
+    var gemini by remember { mutableStateOf(false) }
+    if (gemini) GeminiPreviewCall(onDismiss = onDismiss)
+    else LegacyCallScreen(bot, onDismiss) { gemini = true }
+}
+
+@Composable
+private fun LegacyCallScreen(bot: Bot, onDismiss: () -> Unit, onGeminiPreview: () -> Unit) {
     val environment = LocalCompanion.current
     val session = environment.session
     val microphone = environment.dictation
@@ -262,6 +269,7 @@ internal fun CallScreen(bot: Bot, onDismiss: () -> Unit) {
                 Text(transcript, fontSize = 13.sp, maxLines = 2)
             }
             note?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 11.sp, maxLines = 3) }
+            androidx.compose.material3.TextButton(onClick = { sayGeneration += 1; microphone.stop(); speaker.stop(); onGeminiPreview() }) { Text("آزمون Gemini") }
         }
         if (retry || phase == CallPhase.SPEAKING) {
             TouchTarget(

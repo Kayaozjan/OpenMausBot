@@ -20,7 +20,8 @@ class GeminiLiveTransport(private val onFrame: (GeminiVoiceWire.Frame) -> Unit, 
 
     @Synchronized fun start(grant: GeminiLiveGrant, resumeHandle: String? = null) {
         check(!started && !ended) { "Voice transport already used" }
-        val request = Request.Builder().url(grant.socketUrl()).build()
+        val request = Request.Builder().url(grant.socketUrl())
+            .header("Authorization", "Token " + grant.token).build()
         val setup = GeminiVoiceWire.setup(grant.model, resumeHandle).toString()
         started = true
         socket = client.newWebSocket(request, object : WebSocketListener() {

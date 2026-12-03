@@ -542,6 +542,8 @@ class CompanionClient(
      * next to the transform that shapes replies — and learn whether the
      * computer can voice them at all.
      */
+    suspend fun geminiLiveGrant(): GeminiLiveGrant = send(makeRequest("POST", "/api/companion/gemini-live/grant"))
+
     suspend fun prepareSpeech(text: String, voiceId: String?): PreparedSpeech = send(
         makeRequest(
             "POST",

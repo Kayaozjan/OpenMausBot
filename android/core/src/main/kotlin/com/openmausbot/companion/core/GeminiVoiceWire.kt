@@ -27,7 +27,7 @@ class GeminiLiveGrant(
                 u.fragment == null &&
                 u.rawPath == "/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
         }.getOrDefault(false)) { "Unsupported voice endpoint" }
-        return wsUrl + "?access_token=" + token.replace("/", "%2F")
+        return wsUrl
     }
     override fun toString() = "GeminiLiveGrant(redacted)"
 }
