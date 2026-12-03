@@ -24,10 +24,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.openmausbot.companion.core.GeminiLiveGrant
-import com.openmausbot.companion.core.GeminiLiveTransport
+import com.openmausbot.companion.core.GeminiRelaySession
+import com.openmausbot.companion.core.GeminiRelayFailure
+import com.openmausbot.companion.core.GeminiCalculation
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 
@@ -39,21 +41,34 @@ internal fun GeminiPreviewCall(onDismiss: () -> Unit) {
     val scope = rememberCoroutineScope()
     var job by remember { mutableStateOf<Job?>(null) }
     var status by remember { mutableStateOf("پیش‌نمایش مکالمه با Gemini") }
-    fun stop() { job?.cancel(); job = null }
+    var calculation by remember { mutableStateOf(false) }
+    var proposal by remember { mutableStateOf<GeminiCalculation?>(null) }
+    var relaySession by remember { mutableStateOf<GeminiRelaySession?>(null) }
+    var verified by remember { mutableStateOf<String?>(null) }
+    fun stop() { job?.cancel(); job = null; proposal = null; relaySession = null }
     fun start() {
         if (job?.isActive == true || !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
         status = "در حال اتصال"
         job = scope.launch {
             try {
-                val grant = session.geminiLiveGrant()
-                runGeminiAudio(grant) { scope.launch { status = "متصل؛ صحبت کن" } }
+                val relay = session.openGeminiRelay(calculation)
+                relaySession = relay
+                verified = null
+                runGeminiAudio(relay, onProposal = { p ->
+                    scope.launch { proposal = p }
+                }) { scope.launch { status = if (calculation) "متصل؛ عبارت حساب را بگو" else "متصل؛ صحبت کن" } }
                 status = "تماس پایان یافت"
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: GeminiRelayFailure) {
+                status = "تماس برقرار نشد (" + e.code + ")"
             } catch (e: GeminiQaFailure) {
                 status = "تماس برقرار نشد (" + e.code + ")"
             } catch (_: Exception) {
                 status = "تماس برقرار نشد. مجوز صدا و فعال بودن Gemini روی رایانه را بررسی کن."
+            } finally {
+                proposal = null
+                relaySession = null
             }
         }
     }
@@ -69,6 +84,23 @@ internal fun GeminiPreviewCall(onDismiss: () -> Unit) {
     Column(Modifier.padding(12.dp)) {
         Text(status)
         Text("در این آزمون، صدا به گوگل ارسال می‌شود. هیچ سفارش یا دسترسی ERP فعال نیست.")
+        TextButton(onClick = { calculation = !calculation; verified = null }, enabled = job?.isActive != true) {
+            Text(if (calculation) "حالت: محاسبه با تأیید" else "حالت: مکالمه")
+        }
+        proposal?.let { p ->
+            Text("عبارت شنیده‌شده: " + p.expression)
+            TextButton(onClick = {
+                val relay = relaySession
+                if (relay != null) scope.launch {
+                    try {
+                        verified = p.expression + " = " + relay.confirmCalculation(p.challenge)
+                        if (proposal?.challenge == p.challenge) proposal = null
+                    } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { status = "این عبارت دیگر قابل تأیید نیست." }
+                }
+            }) { Text("تأیید عبارت و محاسبه") }
+        }
+        verified?.let { Text("نتیجهٔ محاسبه: " + it) }
         Row {
             TextButton(onClick = {
                 if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
@@ -82,30 +114,37 @@ internal fun GeminiPreviewCall(onDismiss: () -> Unit) {
 private class GeminiQaFailure(val code: String) : Exception()
 
 @SuppressLint("MissingPermission")
-private suspend fun runGeminiAudio(grant: GeminiLiveGrant, onReady: () -> Unit) = withContext(Dispatchers.IO) {
+private suspend fun runGeminiAudio(relay: GeminiRelaySession, onProposal: (GeminiCalculation?) -> Unit, onReady: () -> Unit) = withContext(Dispatchers.IO) {
     val ready = CompletableDeferred<Unit>()
     val ended = CompletableDeferred<Unit>()
     val audio = Channel<Pair<Int, ByteArray>>(12, BufferOverflow.DROP_OLDEST)
     val epoch = AtomicInteger()
-    val transport = GeminiLiveTransport({ frame ->
-        if (frame.connected) ready.complete(Unit)
-        if (frame.interrupted) epoch.incrementAndGet()
-        val seq = epoch.get()
-        for (pcm in frame.pcm) audio.trySend(seq to pcm)
-    }, {
-        ready.completeExceptionally(IllegalStateException("Live connection closed"))
-        ended.complete(Unit)
-    }, { code -> ready.completeExceptionally(GeminiQaFailure(code)) })
+    val reader = launch {
+        try {
+            relay.events.collect { event ->
+                if (event.cancelled || event.calculation != null) onProposal(event.calculation)
+                val frame = event.frame ?: return@collect
+                if (frame.connected) ready.complete(Unit)
+                if (frame.interrupted) epoch.incrementAndGet()
+                val seq = epoch.get()
+                for (pcm in frame.pcm) audio.trySend(seq to pcm)
+            }
+        } catch (e: GeminiRelayFailure) {
+            if (!ready.isCompleted) ready.completeExceptionally(e) else throw e
+        } finally {
+            ready.completeExceptionally(GeminiQaFailure("RELAY-CLOSED"))
+            ended.complete(Unit)
+        }
+    }
     var mic: AudioRecord? = null
     var sink: AudioTrack? = null
     try {
-        transport.start(grant)
         if (withTimeoutOrNull(15_000) { ready.await(); true } != true) throw GeminiQaFailure("SETUP-TIMEOUT")
         val recordBuffer = AudioRecord.getMinBufferSize(16_000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val playBuffer = AudioTrack.getMinBufferSize(24_000, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
         if (recordBuffer <= 0 || playBuffer <= 0) throw GeminiQaFailure("AUDIO-BUFFER")
         val record = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, 16_000, AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT, maxOf(3200, recordBuffer)).also { mic = it }
+            AudioFormat.ENCODING_PCM_16BIT, maxOf(12_800, recordBuffer)).also { mic = it }
         val track = AudioTrack.Builder().setAudioAttributes(
             AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -120,14 +159,16 @@ private suspend fun runGeminiAudio(grant: GeminiLiveGrant, onReady: () -> Unit) 
         onReady()
         coroutineScope {
             val capture = launch {
-                val buf = ByteArray(640)
+                val buf = ByteArray(3200)
+                var offset = 0
                 while (isActive) {
-                    val n = record.read(buf, 0, buf.size, AudioRecord.READ_NON_BLOCKING)
-                    check(n >= 0)
-                    val even = n and 1.inv()
-                    if (even > 0) {
-                        if (!transport.microphone(buf.copyOf(even))) break
-                    } else delay(6)
+                    val n = record.read(buf, offset, buf.size - offset, AudioRecord.READ_NON_BLOCKING)
+                    check(n >= 0 && n % 2 == 0)
+                    offset += n
+                    if (offset >= buf.size) {
+                        relay.sendAudio(buf.copyOf())
+                        offset = 0
+                    } else if (n == 0) delay(6)
                 }
                 ended.complete(Unit)
             }
@@ -151,7 +192,7 @@ private suspend fun runGeminiAudio(grant: GeminiLiveGrant, onReady: () -> Unit) 
             finally { capture.cancel(); playback.cancel() }
         }
     } finally {
-        transport.close()
+        reader.cancel()
         audio.cancel()
         mic?.let { runCatching { it.stop() }; it.release() }
         sink?.let { runCatching { it.stop() }; it.release() }

@@ -542,6 +542,29 @@ class CompanionClient(
      * next to the transform that shapes replies — and learn whether the
      * computer can voice them at all.
      */
+    suspend fun openGeminiRelay(calculation: Boolean): GeminiRelaySession {
+        val root = "/api/companion/gemini-live/relay"
+        val grant: GeminiRelayGrant = send(makeRequest("POST", root + if (calculation) "/math" else ""))
+        require(Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}").matches(grant.id))
+        val sessionPath = root + "/" + grant.id
+        val events = makeRequest("GET", sessionPath + "/events").newBuilder()
+            .header("Accept", "text/event-stream").build()
+        return GeminiRelaySession(
+            events = relayVoiceEvents(events, streamingClient),
+            sendAudio = { chunk ->
+                require(chunk.size in 2..6400 && chunk.size % 2 == 0)
+                sendUnit(makeRequest("POST", sessionPath + "/audio",
+                    rawBody = chunk.toRequestBody("application/octet-stream".toMediaType())))
+            },
+            confirmCalculation = { challenge ->
+                require(calculation && Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}").matches(challenge))
+                val result: GeminiCalculationResult = send(makeRequest("POST", sessionPath + "/confirm/" + challenge))
+                require(Regex("-?[0-9]{1,17}").matches(result.result))
+                result.result
+            }
+        )
+    }
+
     suspend fun geminiLiveGrant(): GeminiLiveGrant = send(makeRequest("POST", "/api/companion/gemini-live/grant"))
 
     suspend fun prepareSpeech(text: String, voiceId: String?): PreparedSpeech = send(

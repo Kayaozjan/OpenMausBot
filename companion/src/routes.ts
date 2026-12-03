@@ -208,6 +208,11 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   // `prepare` splits a reply into utterances the way the desktop does and
   // says whether the computer can voice them at all; it reads no key.
   { method: "POST", path: /^\/api\/companion\/gemini-live\/grant$/ },
+  { method: "POST", path: /^\/api\/companion\/gemini-live\/relay$/ },
+  { method: "POST", path: /^\/api\/companion\/gemini-live\/relay\/math$/ },
+  { method: "POST", path: /^\/api\/companion\/gemini-live\/relay\/[0-9a-f-]{36}\/confirm\/[0-9a-f-]{36}$/ },
+  { method: "GET", path: /^\/api\/companion\/gemini-live\/relay\/[0-9a-f-]{36}\/events$/ },
+  { method: "POST", path: /^\/api\/companion\/gemini-live\/relay\/[0-9a-f-]{36}\/(?:audio|end)$/ },
   { method: "POST", path: /^\/api\/tts\/prepare$/ },
   { method: "GET", path: /^\/api\/tts\/voices$/ },
   { method: "POST", path: /^\/api\/tts\/speak$/ },

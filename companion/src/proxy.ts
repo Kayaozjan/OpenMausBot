@@ -16,6 +16,7 @@ import { request as httpRequest, type IncomingMessage, type ServerResponse } fro
 import type { Duplex } from "node:stream";
 
 import { bearerToken } from "./devices.ts";
+import { createGeminiRelay } from "./gemini-live-relay.ts";
 import { createGeminiLiveGrantIssuer, GEMINI_LIVE_GRANT } from "./gemini-live-grant.ts";
 import {
   COMPANION_ENDPOINT_KINDS,
@@ -265,6 +266,7 @@ const forwardHeaders = (req: IncomingMessage, authenticatedDeviceId?: string, mu
  * what comes back. Pairing is the one route that stops here. */
 export function createProxyHandler(options: ProxyOptions) {
   const issueGeminiGrant = createGeminiLiveGrantIssuer();
+  const geminiRelay = createGeminiRelay();
   const viewers = new CompanionViewerRelay();
   const handle = function handle(req: IncomingMessage, res: ServerResponse): void {
     const path = (req.url ?? "/").split("?")[0];
@@ -349,6 +351,8 @@ export function createProxyHandler(options: ProxyOptions) {
     if (method === "GET" && path === "/api/companion/endpoints") {
       return sendJson(res, 200, endpointSnapshot(options));
     }
+
+    if (geminiRelay.matches(path)) { geminiRelay.handle(req, res, path, device?.id); return; }
 
     if (method === "POST" && path === GEMINI_LIVE_GRANT) {
       res.setHeader("cache-control", "no-store");
@@ -689,6 +693,6 @@ export function createProxyHandler(options: ProxyOptions) {
     const device = options.authenticate(token);
     viewers.handleUpgrade(req, socket, head, device);
   };
-  handle.disconnectDevice = (deviceId: string): void => viewers.closeDevice(deviceId);
+  handle.disconnectDevice = (deviceId: string): void => { viewers.closeDevice(deviceId); geminiRelay.closeDevice(deviceId); };
   return handle;
 }
