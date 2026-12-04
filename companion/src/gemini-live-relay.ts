@@ -5,7 +5,7 @@ const url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelang
 const model = "models/gemini-4-live";
 const ops = ["ADD","SUB","MUL"];
 type Proposal = {challenge:string; op:unknown; left:unknown; right:unknown; result:string; callId:string; confirmed:boolean};
-type Relay = {id:string;device:string;math:boolean;pending?:Proposal;end:ReturnType<typeof setTimeout>;ws?:WebSocket;events?:ServerResponse;ready:boolean;bytes:number;tools:number;busy:boolean;fragments:Promise<void>};
+type Relay = {id:string;device:string;math:boolean;pending?:Proposal;end:ReturnType<typeof setTimeout>;ws?:WebSocket;events?:ServerResponse;ready:boolean;bytes:number;tools:number;busy:boolean;audioSinceRelease?:boolean;fragments:Promise<void>};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==="object"&&!Array.isArray(v);
 export function calculate(v:unknown) {
  if(!record(v)||Object.keys(v).sort().join(",")!=="left,op,right"||
@@ -98,7 +98,7 @@ export function createGeminiRelay(env: NodeJS.ProcessEnv = process.env, connect 
     s.end.unref();sessions.set(id,s);cooldown.set(device,now+15_000);
     return json(res,201,{session_id:id});
    }
-   const match=/^([0-9a-f-]{36})\/(events|audio|end|confirm\/([0-9a-f-]{36}))$/.exec(path.slice(GEMINI_RELAY.length+1));
+   const match=/^([0-9a-f-]{36})\/(events|audio|release|end|confirm\/([0-9a-f-]{36}))$/.exec(path.slice(GEMINI_RELAY.length+1));
    const s=match?sessions.get(match[1]):undefined;
    if(!match||!s||s.device!==device)return json(res,404,{error:"Session not found"});
    if(method==="GET"&&match[2]==="events"&&empty(req)&&!s.events){
@@ -111,6 +111,14 @@ export function createGeminiRelay(env: NodeJS.ProcessEnv = process.env, connect 
      if(ws?.readyState===1&&ws.bufferedAmount<=256_000){try{ws.send(JSON.stringify({toolResponse:{functionResponses:[{id:p.callId,name:"calculate",response:{result:p.result}}]}}));}catch{/* verified result still available */}}
     }
     return json(res,200,{result:p.result});
+   }
+   if(method==="POST"&&match[2]==="release"&&empty(req)&&!s.math){
+    const ws=s.ws;
+    if(!s.ready||s.busy||!ws||ws.readyState!==1)return json(res,409,{error:"Voice input not ready"});
+    if(!s.audioSinceRelease)return json(res,200,{ok:true});
+    if(ws.bufferedAmount>256_000){finish(s,"UPSTREAM-BUSY");return json(res,503,{error:"Voice input unavailable"});}
+    try{ws.send(JSON.stringify({realtimeInput:{audioStreamEnd:true}}));s.audioSinceRelease=false;return json(res,200,{ok:true});}
+    catch{finish(s,"UPSTREAM-IO");return json(res,503,{error:"Voice input unavailable"});}
    }
    if(method==="POST"&&match[2]==="end"&&empty(req)){finish(s);return json(res,200,{ok:true});}
    if(method!=="POST"||match[2]!=="audio"||!s.ready||s.busy||!s.ws||s.ws.readyState!==1)return json(res,409,{error:"Voice input not ready"});
@@ -126,7 +134,7 @@ export function createGeminiRelay(env: NodeJS.ProcessEnv = process.env, connect 
     const ws=s.ws;
     if(count!==n||sessions.get(s.id)!==s||!ws||ws.readyState!==1||ws.bufferedAmount>256_000){finish(s,"UPSTREAM-BUSY");return json(res,503,{error:"Voice input unavailable"});}
     s.bytes+=count;
-    try{ws.send(JSON.stringify({realtimeInput:{audio:{mimeType:"audio/pcm;rate=16000",data:Buffer.concat(buffers,count).toString("base64")}}}));json(res,200,{ok:true});}
+    try{ws.send(JSON.stringify({realtimeInput:{audio:{mimeType:"audio/pcm;rate=16000",data:Buffer.concat(buffers,count).toString("base64")}}}));s.audioSinceRelease=true;json(res,200,{ok:true});}
     catch{finish(s,"UPSTREAM-IO");json(res,503,{error:"Voice input unavailable"});}
    });
   },

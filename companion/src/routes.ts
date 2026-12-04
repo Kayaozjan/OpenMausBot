@@ -212,7 +212,7 @@ const ALLOWED: ReadonlyArray<{ method: string; path: RegExp }> = [
   { method: "POST", path: /^\/api\/companion\/gemini-live\/relay\/math$/ },
   { method: "POST", path: /^\/api\/companion\/gemini-live\/relay\/[0-9a-f-]{36}\/confirm\/[0-9a-f-]{36}$/ },
   { method: "GET", path: /^\/api\/companion\/gemini-live\/relay\/[0-9a-f-]{36}\/events$/ },
-  { method: "POST", path: /^\/api\/companion\/gemini-live\/relay\/[0-9a-f-]{36}\/(?:audio|end)$/ },
+  { method: "POST", path: /^\/api\/companion\/gemini-live\/relay\/[0-9a-f-]{36}\/(?:audio|release|end)$/ },
   { method: "POST", path: /^\/api\/tts\/prepare$/ },
   { method: "GET", path: /^\/api\/tts\/voices$/ },
   { method: "POST", path: /^\/api\/tts\/speak$/ },

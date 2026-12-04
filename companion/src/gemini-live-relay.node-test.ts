@@ -62,6 +62,18 @@ test("conversation sets the Persian Zephyr profile and exposes no tools",async t
  const init=fake.sent[0]?.setup as {generationConfig:{speechConfig:unknown};tools:unknown;systemInstruction:{parts:{text:string}[]}};
  assert.deepEqual(init.generationConfig.speechConfig,{languageCode:"fa",voiceConfig:{prebuiltVoiceConfig:{voiceName:"Zephyr"}}});
  assert.deepEqual(init.tools,[]);
+ const root=base+"/"+id; const empty={...options,method:"POST"};
+ assert.equal((await fetch(root+"/release",{...empty,headers:{device:"no"}})).status,403);
+ assert.equal((await fetch(root+"/release",empty)).status,200);
+ assert.equal(fake.sent.length,1,"empty release does not reach Google");
+ const pcm={...empty,headers:{...options.headers,"content-type":"application/octet-stream"},body:new Uint8Array(3200)};
+ for(let i=0;i<2;i++){
+  assert.equal((await fetch(root+"/audio",pcm)).status,200);
+  assert.equal((await fetch(root+"/release",empty)).status,200);
+  assert.equal((await fetch(root+"/release",empty)).status,200);
+ }
+ const frames=fake.sent.slice(1).map(x=>x.realtimeInput as Record<string,unknown>);
+ assert.deepEqual(frames.map(x=> x.audio ? "audio":x.audioStreamEnd),["audio",true,"audio",true]);
  assert.match(init.systemInstruction.parts[0].text,/verified calculation mode/);
  relay.closeDevice("a");
 });
