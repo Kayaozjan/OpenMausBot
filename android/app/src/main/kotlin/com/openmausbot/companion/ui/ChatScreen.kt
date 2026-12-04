@@ -254,7 +254,7 @@ private fun LoadedChat(
     var showingPlus by remember(threadId) { mutableStateOf(false) }
     // The bot on the line. Not saveable: a call does not survive a rotation's
     // teardown of the audio session any better than a phone call would.
-    var showingCall by remember(threadId) { mutableStateOf(false) }
+    val geminiVoice = rememberGeminiHoldVoice(threadId)
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
@@ -530,9 +530,9 @@ private fun LoadedChat(
         if (dictationListening) focusManager.clearFocus()
     }
     // Stop when computer / tasks / profile / plus open — matching ChatView.swift.
-    LaunchedEffect(showingPlus) { if (showingPlus) { showingCall = false; dictation.stop() } }
-    LaunchedEffect(showingTasks) { if (showingTasks) { showingCall = false; dictation.stop() } }
-    LaunchedEffect(showingProfile) { if (showingProfile) { showingCall = false; dictation.stop() } }
+    LaunchedEffect(showingPlus) { if (showingPlus) { geminiVoice.stop(); dictation.stop() } }
+    LaunchedEffect(showingTasks) { if (showingTasks) { geminiVoice.stop(); dictation.stop() } }
+    LaunchedEffect(showingProfile) { if (showingProfile) { geminiVoice.stop(); dictation.stop() } }
 
     val connection by session.connection.collectAsState()
     LaunchedEffect(chatId, threadId, connection?.id) {
@@ -670,7 +670,7 @@ private fun LoadedChat(
      * behind would send it again on the next tap of the send button.
      */
     fun submit(explicitText: String? = null) {
-        showingCall = false
+        geminiVoice.stop()
         // Cancels an in-flight permission prompt before it can open the
         // microphone after the message has already been sent.
         dictation.stop()
@@ -774,8 +774,7 @@ private fun LoadedChat(
     // Back dismisses an open panel before it leaves the screen — the platform's
     // own gesture, applied to the HUD the way it already was to the + sheet.
     BackHandler(enabled = !showingPlus && hudOpen) { closeHud() }
-    BackHandler(enabled = !showingPlus && !hudOpen && !showingCall) { leaveToRoster() }
-    BackHandler(enabled = showingCall) { showingCall = false }
+    BackHandler(enabled = !showingPlus && !hudOpen) { leaveToRoster() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -940,9 +939,6 @@ private fun LoadedChat(
                 )
             }
 
-            if (showingCall && bot != null) {
-                CallScreen(bot = bot, onDismiss = { showingCall = false })
-            }
             Composer(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)
@@ -960,7 +956,7 @@ private fun LoadedChat(
                 commands = commands,
                 chips = predictiveChips,
                 plusOpen = showingPlus,
-                dictationListening = dictationListening && !showingCall,
+                dictationListening = false,
                 dictationLocked = dictationLocked,
                 dictationError = dictationError,
                 attachments = attachments,
@@ -1012,23 +1008,8 @@ private fun LoadedChat(
                     composer.onTypedChange(next)
                     publishFrom(composer)
                 },
-                onToggleDictation = {
-                    focusManager.clearFocus()
-                    if (showingCall) {
-                        showingCall = false
-                    } else {
-                        dictation.toggle(capturing = draft, preferredLanguage = "fa-IR")
-                    }
-                },
-                onToggleCall = if (bot != null) ({
-                    focusManager.clearFocus()
-                    if (showingCall) showingCall = false
-                    else {
-                        dictation.stop()
-                        showingCall = true
-                    }
-                }) else null,
-                callActive = showingCall,
+                geminiVoice = geminiVoice.takeIf { bot != null },
+                onVoiceFocus = { dictation.stop() },
                 onSend = { submit() },
                 onToggleHud = {
                     dictation.stop()
@@ -1458,9 +1439,8 @@ private fun Composer(
     dictationError: String?,
     onTogglePlus: () -> Unit,
     onDraftChange: (String) -> Unit,
-    onToggleDictation: () -> Unit,
-    onToggleCall: (() -> Unit)?,
-    callActive: Boolean,
+    geminiVoice: GeminiHoldVoice?,
+    onVoiceFocus: () -> Unit,
     onSend: () -> Unit,
     onToggleHud: () -> Unit,
     onCloseHud: () -> Unit,
@@ -1497,6 +1477,13 @@ private fun Composer(
             .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (geminiVoice != null) {
+            // Reserve the status line so its appearance cannot move the held mic.
+            val voiceStatus = geminiVoice.status
+            Box(Modifier.fillMaxWidth().height(20.dp)) {
+                if (voiceStatus != null) ComposerStatusLine(voiceStatus)
+            }
+        }
         if (dictationError != null) {
             Text(
                 text = dictationError,
@@ -1714,56 +1701,8 @@ private fun Composer(
                     )
                 }
 
-                TouchTarget(
-                    onClick = onToggleDictation,
-                    contentDescription = if (dictationListening) {
-                        "Stop dictation"
-                    } else {
-                        "Start dictation"
-                    },
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .background(
-                                if (dictationListening) {
-                                    Color.Red.copy(alpha = 0.2f)
-                                } else {
-                                    secondaryTint.copy(alpha = 0.12f)
-                                },
-                                CircleShape,
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_mic),
-                            contentDescription = null,
-                            tint = if (dictationListening) Color.Red else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(16.dp),
-                        )
-                    }
-                }
-
-                if (onToggleCall != null) {
-                    TouchTarget(
-                        onClick = onToggleCall,
-                        contentDescription = if (callActive) "پایان تماس صوتی" else "دستیار صوتی",
-                    ) {
-                        Box(
-                            modifier = Modifier.size(32.dp).background(
-                                if (callActive) Color(0xFFD94B52).copy(alpha = 0.2f)
-                                else secondaryTint.copy(alpha = 0.12f), CircleShape,
-                            ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(if (callActive) R.drawable.ic_voice_close else R.drawable.ic_voice_wave),
-                                contentDescription = null,
-                                tint = if (callActive) Color(0xFFD94B52) else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                    }
+                if (geminiVoice != null) {
+                    GeminiHoldMic(geminiVoice, onVoiceFocus, secondaryTint)
                 }
                 TouchTarget(onClick = onSend, enabled = canSend) {
                     Box(

@@ -556,6 +556,8 @@ class CompanionClient(
                 sendUnit(makeRequest("POST", sessionPath + "/audio",
                     rawBody = chunk.toRequestBody("application/octet-stream".toMediaType())))
             },
+            releaseAudio = { sendUnit(makeRequest("POST", sessionPath + "/release")) },
+            close = { sendUnit(makeRequest("POST", sessionPath + "/end")) },
             confirmCalculation = { challenge ->
                 require(calculation && Regex("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}").matches(challenge))
                 val result: GeminiCalculationResult = send(makeRequest("POST", sessionPath + "/confirm/" + challenge))

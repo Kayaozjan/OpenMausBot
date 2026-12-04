@@ -128,8 +128,8 @@ android {
     buildTypes {
         create("preview") {
             initWith(getByName("debug"))
-            applicationIdSuffix = ".preview"
-            versionNameSuffix = "-gemini4-preview.1"
+            applicationIdSuffix = ".voicepilot"
+            versionNameSuffix = "-gemini4-preview.2"
             matchingFallbacks += "debug"
             // Reuse Gradle's local debug key; this package installs alongside
             // the separately signed release and keeps its own pairing/data.
@@ -178,7 +178,17 @@ android {
         compose = true
     }
 
+    splits {
+        abi {
+            isEnable = providers.gradleProperty("techochefPhoneApk").orNull == "1"
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+
     packaging {
+        if (providers.gradleProperty("techochefPhoneApk").orNull == "1") jniLibs.useLegacyPackaging = true
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }

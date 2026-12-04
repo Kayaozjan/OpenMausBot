@@ -22,6 +22,8 @@ class GeminiRelayFailure(val code: String) : Exception()
 class GeminiRelaySession internal constructor(
     val events: Flow<GeminiRelayEvent>,
     val sendAudio: suspend (ByteArray) -> Unit,
+    val releaseAudio: suspend () -> Unit,
+    val close: suspend () -> Unit,
     val confirmCalculation: suspend (String) -> String,
 )
 
