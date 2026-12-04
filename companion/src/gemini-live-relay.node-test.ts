@@ -44,3 +44,24 @@ test("paired ownership, bounded audio, no unconfirmed numerical reply, exact rep
  assert.equal(fake.sent.filter(x=>x.toolResponse).length,1);
  relay.closeDevice("a");assert.equal((await rd.read()).done,true);
 });
+
+
+test("conversation sets the Persian Zephyr profile and exposes no tools",async t=>{
+ const fake=new Fake();
+ const relay=createGeminiRelay({TECHOCHEF_GEMINI_RELAY_PREVIEW:"1",TECHOCHEF_GEMINI_LIVE_DEVICES:"a",GEMINI_API_KEY:"fake-key"},()=>{setTimeout(()=>{fake.dispatchEvent(new Event("open"));fake.message({setupComplete:{}});},15);return fake as unknown as WebSocket;});
+ const server=createServer((q,s)=>relay.handle(q,s,q.url!,q.headers.device as string|undefined));
+ await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));t.after(()=>{server.closeAllConnections();server.close();});
+ const a=server.address();assert(a&&typeof a!=="string");
+ const base="http://127.0.0.1:"+a.port+GEMINI_RELAY;
+ const options={headers:{device:"a"},signal:AbortSignal.timeout(3000)};
+ const grant=await fetch(base,{...options,method:"POST"});assert.equal(grant.status,201);
+ const {session_id:id}=await grant.json();
+ const stream=await fetch(base+"/"+id+"/events",options);
+ const rd=stream.body!.getReader();
+ assert.match(new TextDecoder().decode((await rd.read()).value),/setupComplete/);
+ const init=fake.sent[0]?.setup as {generationConfig:{speechConfig:unknown};tools:unknown;systemInstruction:{parts:{text:string}[]}};
+ assert.deepEqual(init.generationConfig.speechConfig,{languageCode:"fa",voiceConfig:{prebuiltVoiceConfig:{voiceName:"Zephyr"}}});
+ assert.deepEqual(init.tools,[]);
+ assert.match(init.systemInstruction.parts[0].text,/verified calculation mode/);
+ relay.closeDevice("a");
+});

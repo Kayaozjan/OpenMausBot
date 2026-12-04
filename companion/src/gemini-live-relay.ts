@@ -19,6 +19,9 @@ export function calculate(v:unknown) {
 const setup={setup:{model,generationConfig:{responseModalities:["AUDIO"]},inputAudioTranscription:{},outputAudioTranscription:{},
  systemInstruction:{parts:[{text:"Speak Persian unless asked otherwise. For arithmetic, privately call calculate with the exact operands you heard. The app asks the person to verify the expression. Do not speak a result before verification. You have no ERP, banking, private records, or other tools."}]},
  tools:[{functionDeclarations:[{name:"calculate",description:"Exact integer addition, subtraction and multiplication.",parameters:{type:"OBJECT",properties:{op:{type:"STRING",enum:ops},left:{type:"INTEGER"},right:{type:"INTEGER"}},required:["op","left","right"]}}]}]}};
+const conversationSetup={setup:{...setup.setup,
+ generationConfig:{...setup.setup.generationConfig,speechConfig:{languageCode:"fa",voiceConfig:{prebuiltVoiceConfig:{voiceName:"Zephyr"}}}},
+ tools:[],systemInstruction:{parts:[{text:"به فارسی روان و محاوره‌ای جواب بده. Use a warm, friendly, confident Iranian Persian delivery with a natural Tehran accent and moderate pace. Keep answers concise, with clear articulation and short natural pauses between ideas. Keep enthusiasm subtle; no exaggerated reactions, filler, or spoken stage directions. If asked to calculate, direct the person to the verified calculation mode instead of estimating numbers. You have no ERP, banking, private records, or tools."}]}}};
 const json=(r:ServerResponse,status:number,o:unknown)=>{if(!r.destroyed&&!r.writableEnded){r.writeHead(status,{"content-type":"application/json","cache-control":"private, no-store"});r.end(JSON.stringify(o));}};
 const frame=(r:ServerResponse,x:unknown)=>!r.destroyed&&!r.writableEnded&&r.write("data: "+JSON.stringify(x)+"\n\n");
 const empty=(q:IncomingMessage)=>!q.headers["transfer-encoding"]&&Number(q.headers["content-length"]??0)===0;
@@ -41,7 +44,7 @@ export function createGeminiRelay(env: NodeJS.ProcessEnv = process.env, connect 
    const ws=connect(key);s.ws=ws;
    const say=(x:unknown)=>{if(ws.readyState!==1||ws.bufferedAmount>256_000){finish(s,"UPSTREAM-BUSY");return false;}ws.send(JSON.stringify(x));return true;};
    const handshake=setTimeout(()=>{if(!s.ready)finish(s,"UPSTREAM-TIMEOUT");},12_000);handshake.unref();
-   ws.addEventListener("open",()=>{try{say(s.math?setup:{setup:{...setup.setup,tools:[],systemInstruction:{parts:[{text:"Speak Persian unless asked otherwise. If asked to calculate, direct the person to the verified calculation mode instead of estimating numbers. You have no ERP, banking, private records, or tools."}]}}});}catch{finish(s,"UPSTREAM-IO");}});
+   ws.addEventListener("open",()=>{try{say(s.math?setup:conversationSetup);}catch{finish(s,"UPSTREAM-IO");}});
    ws.addEventListener("error",()=>finish(s,"UPSTREAM-IO"));
    ws.addEventListener("close",()=>{clearTimeout(handshake);finish(s,"UPSTREAM-CLOSED");});
    ws.addEventListener("message",e=>{
