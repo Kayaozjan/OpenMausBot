@@ -99,6 +99,8 @@ import com.openmausbot.companion.R
 import com.openmausbot.companion.core.AttachmentPolicy
 import com.openmausbot.companion.core.Chat
 import com.openmausbot.companion.core.ChatTarget
+import com.openmausbot.companion.core.ChatSubmissionStatus
+import com.openmausbot.companion.core.ChatSubmissionTracker
 import com.openmausbot.companion.core.LocalMessageLink
 import com.openmausbot.companion.core.PendingMessageAttachment
 import com.openmausbot.companion.core.QueuedSend
@@ -209,6 +211,8 @@ private fun LoadedChat(
     val chatDrafts = environment.chatDrafts
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
+    val submissionTracker = remember(session, chat.target, chat.threadId) { ChatSubmissionTracker() }
+    val submissionStatus = remember(submissionTracker) { mutableStateOf<ChatSubmissionStatus?>(null) }
     var threadOpenJob by remember { mutableStateOf<Job?>(null) }
     DisposableEffect(threadId) {
         onDispose { threadOpenJob?.cancel() }
@@ -718,7 +722,12 @@ private fun LoadedChat(
         // Deliberately not disabled while the bot is busy: the harness answers
         // 409 and Session surfaces "The bot is busy — stop it first." That is a
         // clearer answer than a dead button.
-        scope.launch { session.send(text, chat) }
+        val ticket = submissionTracker.start()
+        submissionStatus.value = ChatSubmissionStatus.SENDING
+        scope.launch {
+            val result = session.sendTextForSubmissionStatus(text, chat)
+            submissionTracker.settle(ticket, result)?.let { submissionStatus.value = it }
+        }
     }
 
     fun selectCommand(command: SlashCommand) {
@@ -939,6 +948,14 @@ private fun LoadedChat(
                 )
             }
 
+            submissionStatus.value?.let { status ->
+                Text(
+                    text = status.messageFa,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                        .widthIn(max = CHAT_CONTENT_MAX_WIDTH),
+                    textAlign = TextAlign.Center,
+                )
+            }
             Composer(
                 modifier = Modifier
                     .align(Alignment.CenterHorizontally)

@@ -1128,6 +1128,37 @@ class Session(
 
     // MARK: - Actions
 
+    // A companion send receipt only proves message submission, not the bot's report.
+    suspend fun sendTextForSubmissionStatus(text: String, to: Chat): ChatSubmissionStatus {
+        val activeClient = client ?: return ChatSubmissionStatus.UNAVAILABLE
+        val connectionId = _connection.value?.id
+        return try {
+            val receipt = when (to) {
+                is Chat.BotChat -> activeClient.sendToBot(to.bot.id, text, to.threadId)
+                is Chat.RoomChat -> activeClient.sendToRoom(to.room.id, text, to.threadId)
+            }
+            if (client !== activeClient || _connection.value?.id != connectionId) return ChatSubmissionStatus.UNCONFIRMED
+            record(receipt, text, to.threadId)
+            when (receipt) {
+                is SendReceipt.Sent -> ChatSubmissionStatus.AWAITING
+                is SendReceipt.Queued -> ChatSubmissionStatus.QUEUED
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: APIError) {
+            if (client !== activeClient || _connection.value?.id != connectionId) return ChatSubmissionStatus.UNCONFIRMED
+            if (error.isUnauthorized) {
+                gate.withLock {
+                    if (connectionId != null && client === activeClient && _connection.value?.id == connectionId) {
+                        _status.value = Status.Unauthorized
+                    }
+                }
+            }
+            val code = (error as? APIError.Status)?.code
+            ChatSubmissionStatus.fromHttpError(code)
+        }
+    }
+
     suspend fun send(text: String, to: Chat) {
         perform {
             val receipt = when (to) {
