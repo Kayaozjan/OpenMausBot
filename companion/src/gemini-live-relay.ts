@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 export const GEMINI_RELAY = "/api/companion/gemini-live/relay";
 const url = "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
-const model = "models/gemini-4-live";
+const liveModels = ["gemini-4-live", "gemini-3.8-live"];
 const ops = ["ADD","SUB","MUL"];
 type Proposal = {challenge:string; op:unknown; left:unknown; right:unknown; result:string; callId:string; confirmed:boolean};
 type Relay = {id:string;device:string;math:boolean;pending?:Proposal;end:ReturnType<typeof setTimeout>;ws?:WebSocket;events?:ServerResponse;ready:boolean;bytes:number;tools:number;busy:boolean;audioSinceRelease?:boolean;fragments:Promise<void>};
@@ -16,7 +16,7 @@ export function calculate(v:unknown) {
  const a=BigInt(v.left), b=BigInt(v.right);
  return {result:String(v.op==="ADD"?a+b:v.op==="SUB"?a-b:a*b)};
 }
-const setup={setup:{model,generationConfig:{responseModalities:["AUDIO"]},inputAudioTranscription:{},outputAudioTranscription:{},
+const setup={setup:{generationConfig:{responseModalities:["AUDIO"]},inputAudioTranscription:{},outputAudioTranscription:{},
  systemInstruction:{parts:[{text:"Speak Persian unless asked otherwise. For arithmetic, privately call calculate with the exact operands you heard. The app asks the person to verify the expression. Do not speak a result before verification. You have no ERP, banking, private records, or other tools."}]},
  tools:[{functionDeclarations:[{name:"calculate",description:"Exact integer addition, subtraction and multiplication.",parameters:{type:"OBJECT",properties:{op:{type:"STRING",enum:ops},left:{type:"INTEGER"},right:{type:"INTEGER"}},required:["op","left","right"]}}]}]}};
 const conversationSetup={setup:{...setup.setup,
@@ -27,6 +27,7 @@ const frame=(r:ServerResponse,x:unknown)=>!r.destroyed&&!r.writableEnded&&r.writ
 const empty=(q:IncomingMessage)=>!q.headers["transfer-encoding"]&&Number(q.headers["content-length"]??0)===0;
 
 export function createGeminiRelay(env: NodeJS.ProcessEnv = process.env, connect = (key:string)=>new WebSocket(url,{headers:{"x-goog-api-key":key}} as unknown as string[])) {
+ const modelId=env.TECHOCHEF_GEMINI_LIVE_MODEL?.trim()||liveModels[0];
  const sessions=new Map<string,Relay>(), cooldown=new Map<string,number>();
  const allowed=(d:string|undefined)=>!!d&&(env.TECHOCHEF_GEMINI_LIVE_DEVICES??"").split(",").map(x=>x.trim()).includes(d);
  const finish=(s:Relay,reason?:string)=>{
@@ -44,7 +45,7 @@ export function createGeminiRelay(env: NodeJS.ProcessEnv = process.env, connect 
    const ws=connect(key);s.ws=ws;
    const say=(x:unknown)=>{if(ws.readyState!==1||ws.bufferedAmount>256_000){finish(s,"UPSTREAM-BUSY");return false;}ws.send(JSON.stringify(x));return true;};
    const handshake=setTimeout(()=>{if(!s.ready)finish(s,"UPSTREAM-TIMEOUT");},12_000);handshake.unref();
-   ws.addEventListener("open",()=>{try{say(s.math?setup:conversationSetup);}catch{finish(s,"UPSTREAM-IO");}});
+   ws.addEventListener("open",()=>{try{const sessionSetup=s.math?setup.setup:conversationSetup.setup;say({setup:{...sessionSetup,model:"models/"+modelId}});}catch{finish(s,"UPSTREAM-IO");}});
    ws.addEventListener("error",()=>finish(s,"UPSTREAM-IO"));
    ws.addEventListener("close",()=>{clearTimeout(handshake);finish(s,"UPSTREAM-CLOSED");});
    ws.addEventListener("message",e=>{
@@ -88,7 +89,7 @@ export function createGeminiRelay(env: NodeJS.ProcessEnv = process.env, connect 
    if(env.TECHOCHEF_GEMINI_RELAY_PREVIEW!=="1")return json(res,404,{error:"Relay off"});
    if(!device||!allowed(device))return json(res,403,{error:"Device not approved"});
    const key=env.GEMINI_API_KEY?.trim();
-   if(!key)return json(res,503,{error:"Relay not configured"});
+   if(!key||!liveModels.includes(modelId))return json(res,503,{error:"Relay not configured"});
    if(req.url?.includes("?"))return json(res,400,{error:"No query accepted"});
    const method=req.method;
    if((path===GEMINI_RELAY||path===GEMINI_RELAY+"/math")&&method==="POST"&&empty(req)){

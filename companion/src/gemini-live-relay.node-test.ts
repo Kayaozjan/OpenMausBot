@@ -15,7 +15,7 @@ class Fake extends EventTarget {
 }
 test("paired ownership, bounded audio, no unconfirmed numerical reply, exact replay",async t=>{
  const fake=new Fake();
- const relay=createGeminiRelay({TECHOCHEF_GEMINI_RELAY_PREVIEW:"1",TECHOCHEF_GEMINI_LIVE_DEVICES:"a,b",GEMINI_API_KEY:"fake-key"},k=>{assert.equal(k,"fake-key");setTimeout(()=>{fake.dispatchEvent(new Event("open"));fake.message({setupComplete:{}});},15);return fake as unknown as WebSocket;});
+ const relay=createGeminiRelay({TECHOCHEF_GEMINI_RELAY_PREVIEW:"1",TECHOCHEF_GEMINI_LIVE_DEVICES:"a,b",TECHOCHEF_GEMINI_LIVE_MODEL:"gemini-3.8-live",GEMINI_API_KEY:"fake-key"},k=>{assert.equal(k,"fake-key");setTimeout(()=>{fake.dispatchEvent(new Event("open"));fake.message({setupComplete:{}});},15);return fake as unknown as WebSocket;});
  const server=createServer((q,s)=>relay.handle(q,s,q.url!,q.headers.device as string|undefined));
  await new Promise<void>(r=>server.listen(0,"127.0.0.1",r));t.after(()=>{server.closeAllConnections();server.close();});
  const a=server.address();assert(a&&typeof a!=="string");
@@ -28,6 +28,7 @@ test("paired ownership, bounded audio, no unconfirmed numerical reply, exact rep
  const stream=await request("/"+id+"/events","GET","a");assert.equal(stream.status,200); const rd=stream.body!.getReader();
  const read=async()=>new TextDecoder().decode((await rd.read()).value);
  assert.match(await read(),/setupComplete/);
+ assert.equal((fake.sent[0]?.setup as {model:string}).model,"models/gemini-3.8-live");
  assert.equal((await request("/"+id+"/audio","POST","a",new Uint8Array(6401))).status,413);
  assert.equal((await request("/"+id+"/audio","POST","a",new Uint8Array(3200))).status,200);
  fake.message({serverContent:{outputTranscription:{text:"UNVERIFIED"},modelTurn:{parts:[{inlineData:{data:"AAAA"}}]}}});
@@ -59,7 +60,8 @@ test("conversation sets the Persian Zephyr profile and exposes no tools",async t
  const stream=await fetch(base+"/"+id+"/events",options);
  const rd=stream.body!.getReader();
  assert.match(new TextDecoder().decode((await rd.read()).value),/setupComplete/);
- const init=fake.sent[0]?.setup as {generationConfig:{speechConfig:unknown};tools:unknown;systemInstruction:{parts:{text:string}[]}};
+ const init=fake.sent[0]?.setup as {model:string;generationConfig:{speechConfig:unknown};tools:unknown;systemInstruction:{parts:{text:string}[]}};
+ assert.equal(init.model,"models/gemini-4-live");
  assert.deepEqual(init.generationConfig.speechConfig,{languageCode:"fa",voiceConfig:{prebuiltVoiceConfig:{voiceName:"Zephyr"}}});
  assert.deepEqual(init.tools,[]);
  const root=base+"/"+id; const empty={...options,method:"POST"};
